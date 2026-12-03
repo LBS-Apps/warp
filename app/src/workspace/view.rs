@@ -7334,6 +7334,31 @@ impl Workspace {
         }
     }
 
+    /// Opens a tab config as a new tab but keeps the active tab active, so a tab opened by a
+    /// script never takes the keyboard from the tab the user is typing in. A config with
+    /// parameters still opens its modal, since that needs the user anyway.
+    pub(crate) fn open_tab_config_in_background(
+        &mut self,
+        tab_config: crate::tab_configs::TabConfig,
+        ctx: &mut ViewContext<Self>,
+    ) {
+        if !tab_config.params.is_empty() || self.tabs.is_empty() {
+            self.open_tab_config(tab_config, ctx);
+            return;
+        }
+        let previous = self.active_tab_pane_group().id();
+        self.open_tab_config(tab_config, ctx);
+        if let Some(index) = self
+            .tabs
+            .iter()
+            .position(|tab| tab.pane_group.id() == previous)
+        {
+            if index != self.active_tab_index {
+                self.activate_tab(index, ctx);
+            }
+        }
+    }
+
     /// Opens a tab config, showing the param-fill modal when the config has parameters,
     /// or opening the tab directly when there are no parameters.
     pub(crate) fn open_tab_config(

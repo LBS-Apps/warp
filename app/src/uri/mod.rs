@@ -819,6 +819,8 @@ fn find_matching_config_name<'a>(
 /// - When `?new_window=true` (or no Warp window is open) the tab config opens
 ///   in a brand-new window. Otherwise it opens as a new tab in the active
 ///   window.
+/// - With `?background=true` a tab opened in an existing window does not become
+///   the active tab.
 fn handle_tab_config_uri(primary_window_id: Option<WindowId>, url: &Url, ctx: &mut AppContext) {
     let Some(desired) = get_launch_config_path(url.path()) else {
         log::warn!("couldn't turn tab config link '{}' into name", url.path());
@@ -857,8 +859,17 @@ fn handle_tab_config_uri(primary_window_id: Option<WindowId>, url: &Url, ctx: &m
         return;
     };
 
+    let background = target_window_id.is_some()
+        && url
+            .query_pairs()
+            .any(|(k, v)| k == "background" && matches!(v.as_ref(), "1" | "true"));
+
     workspace.update(ctx, |workspace, ctx| {
-        workspace.open_tab_config(config, ctx);
+        if background {
+            workspace.open_tab_config_in_background(config, ctx);
+        } else {
+            workspace.open_tab_config(config, ctx);
+        }
     });
 }
 

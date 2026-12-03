@@ -4188,6 +4188,52 @@ fn test_open_tab_config_with_params_does_not_use_worktree_branch_as_implicit_tit
 }
 
 #[test]
+fn test_open_tab_config_in_background_keeps_the_active_tab() {
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+
+        let workspace = mock_workspace(&mut app);
+        let tab_config = crate::tab_configs::TabConfig {
+            name: "Background run".to_string(),
+            title: Some("Background run".to_string()),
+            color: None,
+            panes: vec![TabConfigPaneNode {
+                id: "main".to_string(),
+                pane_type: Some(TabConfigPaneType::Terminal),
+                split: None,
+                children: None,
+                is_focused: Some(true),
+                directory: None,
+                commands: Some(vec!["echo started".to_string()]),
+                shell: None,
+            }],
+            params: HashMap::new(),
+            source_path: None,
+        };
+
+        let active_before =
+            workspace.read(&app, |workspace, _| workspace.active_tab_pane_group().id());
+
+        workspace.update(&mut app, |workspace, ctx| {
+            workspace.open_tab_config_in_background(tab_config.clone(), ctx);
+        });
+
+        workspace.read(&app, |workspace, ctx| {
+            assert_eq!(workspace.tab_count(), 2);
+            assert_eq!(workspace.active_tab_pane_group().id(), active_before);
+            let opened = (0..workspace.tab_count())
+                .filter_map(|i| workspace.get_pane_group_view(i))
+                .find(|group| group.id() != active_before)
+                .expect("the new tab exists");
+            assert_eq!(
+                opened.as_ref(ctx).custom_title(ctx),
+                Some("Background run".to_string())
+            );
+        });
+    });
+}
+
+#[test]
 fn test_open_tab_config_with_params_uses_explicit_title_template() {
     App::test((), |mut app| async move {
         initialize_app(&mut app);
