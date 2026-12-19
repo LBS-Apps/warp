@@ -132,6 +132,10 @@ const VERTICAL_TABS_ICON_SIZE: f32 = 24.;
 /// `STATUS_ELEMENT_PADDING` (2px) for an overall ~14px element next to a 12pt title.
 const VERTICAL_TABS_SUMMARY_STATUS_ICON_SIZE: f32 = 10.;
 
+/// Width of the slot that holds a terminal title's status mark in front of a custom
+/// name, in ems of the title font: the widest mark plus one space.
+const STATUS_MARK_SLOT_WIDTH_EM: f32 = 1.35;
+
 fn vtab_pane_row_position_id(pane_group_id: EntityId, pane_id: PaneId) -> String {
     format!("vertical_tabs:pane_row:{pane_group_id:?}:{pane_id}")
 }
@@ -4798,11 +4802,83 @@ fn render_title_override(
         .as_ref()
         .or(props.display_title_override.as_ref())
         .map(|title| {
-            Text::new_inline(title.clone(), appearance.ui_font_family(), font_size)
+            let title = Text::new_inline(title.clone(), appearance.ui_font_family(), font_size)
                 .with_clip(clip)
                 .with_color(text_color.into())
-                .finish()
+                .finish();
+            match live_status_mark(props, app) {
+                Some(mark) => {
+                    render_title_with_status_mark(mark, title, font_size, text_color, appearance)
+                }
+                None => title,
+            }
         })
+}
+
+/// The status mark an agent CLI puts in front of the terminal title it sets
+/// (Claude Code: a half circle while working, a star otherwise).
+///
+/// Only a known mark followed by a space counts, so a title that merely starts
+/// with a symbol is left alone.
+fn leading_status_mark(terminal_title: &str) -> Option<char> {
+    let mut chars = terminal_title.trim_start().chars();
+    let mark = chars.next()?;
+    let is_mark = matches!(
+        mark,
+        '\u{00B7}'                  // middle dot
+        | '\u{25CB}'..='\u{25D7}'   // circles, half circles
+        | '\u{2720}'..='\u{274B}'   // stars, asterisks
+        | '\u{2800}'..='\u{28FF}'   // braille spinners
+    );
+    let next = chars.find(|c| !matches!(c, '\u{FE0E}' | '\u{FE0F}'))?;
+    (is_mark && next.is_whitespace()).then_some(mark)
+}
+
+/// The mark to keep in front of a name the user gave the tab or pane. The name
+/// replaces the whole terminal title, and the mark would be lost with it.
+fn live_status_mark(props: &PaneProps<'_>, app: &AppContext) -> Option<char> {
+    // With any other "Pane title as" setting the terminal title, mark included,
+    // is already on the row's second line.
+    if !matches!(
+        TabSettings::as_ref(app).vertical_tabs_primary_info.value(),
+        VerticalTabsPrimaryInfo::Command
+    ) {
+        return None;
+    }
+    let TypedPane::Terminal(terminal_pane) = &props.typed else {
+        return None;
+    };
+    let terminal_view = terminal_pane.terminal_view(app);
+    leading_status_mark(&terminal_view.as_ref(app).terminal_title_from_shell())
+}
+
+/// Draws the mark in a slot of its own: a long name is clipped without losing it,
+/// a right-to-left name does not push it to the far side, and the name does not
+/// shift when one mark replaces another of a different width.
+fn render_title_with_status_mark(
+    mark: char,
+    title: Box<dyn Element>,
+    font_size: f32,
+    text_color: WarpThemeFill,
+    appearance: &Appearance,
+) -> Box<dyn Element> {
+    Flex::row()
+        .with_cross_axis_alignment(CrossAxisAlignment::Center)
+        .with_child(
+            ConstrainedBox::new(
+                Text::new_inline(
+                    mark.to_string(),
+                    appearance.monospace_font_family(),
+                    font_size,
+                )
+                .with_color(text_color.into())
+                .finish(),
+            )
+            .with_width(font_size * STATUS_MARK_SLOT_WIDTH_EM)
+            .finish(),
+        )
+        .with_child(Shrinkable::new(1., title).finish())
+        .finish()
 }
 
 fn render_pane_title_slot(

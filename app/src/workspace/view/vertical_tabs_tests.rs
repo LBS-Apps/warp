@@ -14,16 +14,16 @@ use super::{
     VerticalTabsSummaryPrimaryLabel, branch_label_display, coalesce_summary_branch_entries,
     code_detail_kind_label, compact_branch_subtitle_display, detail_sidecar_width_and_bounds,
     detail_target_for_hovered_row, group_display_name, group_name_highlight_indices,
-    matched_group_ids, merge_group_name_matches, non_terminal_search_text_fragments,
-    pane_ids_for_display_granularity, pane_search_text_fragments, preferred_agent_tab_titles,
-    push_normalized_unique_summary_label, search_fragments_contain_query,
-    select_summary_pane_kind_icons, should_keep_detail_sidecar_visible_for_mouse_position,
-    should_show_tab_group_header, shows_synced_inputs_indicator,
-    sort_summary_primary_labels_status_first, summary_overflow_count,
-    summary_search_text_fragments, tab_admitted_by_group_name, terminal_kind_badge_label,
-    terminal_primary_line_data, terminal_pull_request_badge_label, terminal_search_text_fragments,
-    terminal_title_fallback_font, uses_outer_group_container, visible_pane_ids_for_detail_target,
-    vtab_diff_stats_text,
+    leading_status_mark, matched_group_ids, merge_group_name_matches,
+    non_terminal_search_text_fragments, pane_ids_for_display_granularity,
+    pane_search_text_fragments, preferred_agent_tab_titles, push_normalized_unique_summary_label,
+    search_fragments_contain_query, select_summary_pane_kind_icons,
+    should_keep_detail_sidecar_visible_for_mouse_position, should_show_tab_group_header,
+    shows_synced_inputs_indicator, sort_summary_primary_labels_status_first,
+    summary_overflow_count, summary_search_text_fragments, tab_admitted_by_group_name,
+    terminal_kind_badge_label, terminal_primary_line_data, terminal_pull_request_badge_label,
+    terminal_search_text_fragments, terminal_title_fallback_font, uses_outer_group_container,
+    visible_pane_ids_for_detail_target, vtab_diff_stats_text,
 };
 use crate::ai::agent::conversation::ConversationStatus;
 use crate::context_chips::display_chip::GitLineChanges;
@@ -1477,4 +1477,40 @@ fn group_name_highlights_match_untitled_fallback() {
         group_name_highlight_indices(&group_display_name(&tab_group(None)), "group"),
         vec![4, 5, 6, 7, 8]
     );
+}
+
+#[test]
+fn leading_status_mark_reads_the_agent_mark() {
+    assert_eq!(
+        leading_status_mark("\u{25D0} Fix the build"),
+        Some('\u{25D0}')
+    );
+    assert_eq!(
+        leading_status_mark("\u{2733} Claude Code"),
+        Some('\u{2733}')
+    );
+    assert_eq!(
+        leading_status_mark("\u{2733}\u{FE0E} Claude Code"),
+        Some('\u{2733}')
+    );
+    assert_eq!(
+        leading_status_mark(" \u{2810} Fix the build"),
+        Some('\u{2810}')
+    );
+    assert_eq!(
+        leading_status_mark("\u{2733} \u{05E9}\u{05DC}\u{05D5}\u{05DD}"),
+        Some('\u{2733}')
+    );
+}
+
+#[test]
+fn leading_status_mark_ignores_ordinary_titles() {
+    assert_eq!(leading_status_mark(""), None);
+    assert_eq!(leading_status_mark("~"), None);
+    assert_eq!(leading_status_mark("~/warp"), None);
+    assert_eq!(leading_status_mark("a build"), None);
+    assert_eq!(leading_status_mark("- list"), None);
+    // A mark with nothing after it, or glued to the text, is part of the title.
+    assert_eq!(leading_status_mark("\u{2733}"), None);
+    assert_eq!(leading_status_mark("\u{2733}title"), None);
 }
