@@ -11,6 +11,7 @@ use crate::ai::agent::ImageContext;
 use crate::ai::blocklist::agent_view::agent_input_footer::{
     AgentInputFooter, AgentInputFooterEvent,
 };
+use crate::terminal::cli_agent_sessions::account::account_from_command;
 use crate::terminal::cli_agent_sessions::{CLIAgentInputEntrypoint, CLIAgentSessionsModel};
 use crate::terminal::shared_session::{
     SharedSessionActionSource, SharedSessionScrollbackType, SharedSessionSource,
@@ -398,6 +399,23 @@ impl TerminalView {
         CompiledCommandsForCodingAgentToolbar::matched_agent(ctx, &command).map(|agent| {
             let prefix = command.split_whitespace().next().map(str::to_owned);
             (agent, prefix)
+        })
+    }
+
+    /// The account the active command started its agent on, when the command names one.
+    /// See [`crate::terminal::cli_agent_sessions::account`].
+    pub(super) fn cli_agent_account_from_model(
+        &self,
+        model: &TerminalModel,
+        ctx: &AppContext,
+    ) -> Option<u8> {
+        let command = model
+            .block_list()
+            .active_block()
+            .command_with_secrets_obfuscated(false);
+        let session_id = self.active_block_session_id()?;
+        self.sessions.read(ctx, |sessions, _| {
+            account_from_command(&command, Some(sessions.get(session_id)?.aliases()))
         })
     }
 

@@ -1,3 +1,4 @@
+pub mod account;
 pub mod event;
 pub mod listener;
 #[cfg(not(target_family = "wasm"))]
@@ -402,6 +403,8 @@ pub struct CLIAgentSessionsModel {
     /// Source of `CtrlCCancelState::armed_token` values. Monotonically increasing;
     /// never reused, so a stale callback can never alias a newer window.
     next_ctrl_c_token: u64,
+    /// Which signed-in account each session uses. See [`account`].
+    accounts: account::SessionAccounts,
 }
 
 impl Entity for CLIAgentSessionsModel {
@@ -417,6 +420,7 @@ impl CLIAgentSessionsModel {
             plugin_auto_failures: HashSet::new(),
             ctrl_c_cancel_state: HashMap::new(),
             next_ctrl_c_token: 0,
+            accounts: Default::default(),
         }
     }
 
@@ -500,6 +504,7 @@ impl CLIAgentSessionsModel {
     pub fn remove_session(&mut self, terminal_view_id: EntityId, ctx: &mut ModelContext<Self>) {
         self.abort_pending_cancel(terminal_view_id);
         self.ctrl_c_cancel_state.remove(&terminal_view_id);
+        self.forget_session_account(terminal_view_id);
         if let Some(session) = self.sessions.remove(&terminal_view_id) {
             ctx.emit(CLIAgentSessionsModelEvent::Ended {
                 terminal_view_id,

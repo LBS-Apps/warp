@@ -64,6 +64,7 @@ use crate::terminal::session_settings::SessionSettings;
 use crate::terminal::view::TerminalViewState;
 use crate::terminal::{CLIAgent, TerminalView};
 use crate::themes::theme::Fill as ThemeFill;
+use crate::ui_components::account_mark::render_with_account_mark;
 use crate::ui_components::agent_icon::terminal_view_agent_icon_variant;
 use crate::ui_components::buttons::combo_inner_button;
 use crate::ui_components::icon_with_status::{IconWithStatusVariant, render_icon_with_status};
@@ -275,6 +276,35 @@ fn pane_ids_for_detail_target(
 enum TerminalPrimaryLineFont {
     Ui,
     Monospace,
+}
+
+/// A row's icon, with the account number on it when the session runs on a known account.
+fn render_pane_icon(
+    props: &PaneProps<'_>,
+    appearance: &Appearance,
+    app: &AppContext,
+) -> Box<dyn Element> {
+    let variant = resolve_icon_with_status_variant(&props.typed, &props.title, appearance, app);
+    let has_status_badge = matches!(
+        &variant,
+        IconWithStatusVariant::CLIAgent { status, is_ambient, .. }
+            if status.is_some() || *is_ambient
+    );
+    let icon = render_pane_icon_with_status(variant, appearance.theme());
+    let TypedPane::Terminal(terminal_pane) = &props.typed else {
+        return icon;
+    };
+    let terminal_view_id = terminal_pane.terminal_view(app).id();
+    match CLIAgentSessionsModel::as_ref(app).session_account(terminal_view_id) {
+        Some(account) => render_with_account_mark(
+            icon,
+            account,
+            VERTICAL_TABS_ICON_SIZE,
+            has_status_badge,
+            appearance,
+        ),
+        None => icon,
+    }
 }
 
 fn render_pane_icon_with_status(
@@ -3536,10 +3566,7 @@ fn render_pane_row(props: PaneProps<'_>, app: &AppContext) -> Box<dyn Element> {
     let theme = appearance.theme();
     let font_family = appearance.ui_font_family();
 
-    let icon = render_pane_icon_with_status(
-        resolve_icon_with_status_variant(&props.typed, &props.title, appearance, app),
-        theme,
-    );
+    let icon = render_pane_icon(&props, appearance, app);
 
     // Top-align the icon when there are multiple lines of content so it sits next to
     // the first line; center it for single-line rows (Settings, Notebook with no subtitle, etc.).
@@ -4937,12 +4964,7 @@ fn render_summary_tab_item(
     let sub_text_color = theme.sub_text_color(theme.background());
     let icon = summary_pane_kind_icons
         .map(|icons| render_summary_pane_kind_icons(icons, VERTICAL_TABS_ICON_SIZE, appearance))
-        .unwrap_or_else(|| {
-            render_pane_icon_with_status(
-                resolve_icon_with_status_variant(&props.typed, &props.title, appearance, app),
-                theme,
-            )
-        });
+        .unwrap_or_else(|| render_pane_icon(&props, appearance, app));
 
     let mut text_col = Flex::column()
         .with_main_axis_size(MainAxisSize::Min)
@@ -7458,10 +7480,7 @@ fn render_compact_pane_row(props: PaneProps<'_>, app: &AppContext) -> Box<dyn El
     let font_family = appearance.ui_font_family();
     let has_indicator = props.typed.badge(app).is_some() || has_unread_activity(&props.typed, app);
 
-    let icon = render_pane_icon_with_status(
-        resolve_icon_with_status_variant(&props.typed, &props.title, appearance, app),
-        theme,
-    );
+    let icon = render_pane_icon(&props, appearance, app);
 
     let primary_info = *TabSettings::as_ref(app).vertical_tabs_primary_info.value();
     let compact_subtitle = resolve_compact_subtitle(

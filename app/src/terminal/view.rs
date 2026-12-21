@@ -12938,9 +12938,12 @@ impl TerminalView {
                                     // Detect CLI agent and create session before
                                     // showing the footer, so the session drives
                                     // the footer rather than the other way around.
-                                    let detection = {
+                                    let (detection, account) = {
                                         let model = me.model.lock();
-                                        me.detect_cli_agent_from_model(&model, ctx)
+                                        (
+                                            me.detect_cli_agent_from_model(&model, ctx),
+                                            me.cli_agent_account_from_model(&model, ctx),
+                                        )
                                     };
                                     let view_id = me.view_id;
                                     CLIAgentSessionsModel::handle(ctx).update(
@@ -12957,6 +12960,8 @@ impl TerminalView {
                                                     .supports_cli_agent_footer()
                                                     && *AISettings::as_ref(ctx)
                                                         .auto_open_rich_input_on_cli_agent_start;
+                                                sessions_model
+                                                    .set_session_account(view_id, account);
                                                 sessions_model.set_session(
                                                     view_id,
                                                     CLIAgentSession {
