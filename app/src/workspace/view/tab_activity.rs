@@ -117,9 +117,13 @@ impl Workspace {
         }
     }
 
-    /// A drag, a rename and an open tab menu all remember the tab by its position.
+    /// A drag, a rename, an open tab menu and the dialog that confirms closing a shared
+    /// session all remember the tab by its position.
     fn is_tab_order_in_use(&self, ctx: &AppContext) -> bool {
         self.current_workspace_state.is_tab_being_renamed()
+            || self
+                .current_workspace_state
+                .is_close_session_confirmation_dialog_open
             || self.show_tab_right_click_menu.is_some()
             || self.show_tab_selection_right_click_menu.is_some()
             || self

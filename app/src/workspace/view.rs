@@ -12426,6 +12426,14 @@ impl Workspace {
             && *SessionSettings::as_ref(ctx).should_confirm_close_session
     }
 
+    /// Current positions of the given tabs, leaving out those that no longer exist.
+    fn tab_indices_of(&self, pane_group_ids: &[EntityId]) -> Vec<usize> {
+        self.tabs
+            .iter()
+            .positions(|tab| pane_group_ids.contains(&tab.pane_group.id()))
+            .collect()
+    }
+
     /// Checks if the provided tab indices need to be confirmed before closing, unless skip_confirmation is true.
     /// If none of them need confirmation (or the confirm setting is turned off), we close all the provided tabs.
     /// Returns true iff all of the tabs were closed.
@@ -12465,14 +12473,20 @@ impl Workspace {
                 // current workspace here.
                 let confirm_self = ctx.handle();
                 let navigate_self = ctx.handle();
-                let confirm_tabs = tab_indices_vec.clone();
+                // By identity: the list may reorder while the dialog is open.
+                let confirm_tabs = tab_indices_vec
+                    .iter()
+                    .filter_map(|i| self.tabs.get(*i))
+                    .map(|tab| tab.pane_group.id())
+                    .collect_vec();
                 let dialog = summary
                     .dialog()
                     .on_confirm(move |ctx| {
                         if let Some(workspace) = confirm_self.upgrade(ctx) {
                             workspace.update(ctx, |workspace, ctx| {
+                                let confirmed_indices = workspace.tab_indices_of(&confirm_tabs);
                                 workspace.close_tabs(
-                                    confirm_tabs.into_iter(),
+                                    confirmed_indices.into_iter(),
                                     dialog_source,
                                     true,
                                     add_to_undo_stack,

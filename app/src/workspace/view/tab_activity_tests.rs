@@ -15,6 +15,7 @@ use crate::tab::tab_position_id;
 use crate::terminal::model::ansi::Handler;
 use crate::workspace::Workspace;
 use crate::workspace::tab_settings::TabSettings;
+use crate::workspace::view::OpenDialogSource;
 use crate::workspace::view::tests::{initialize_app, mock_workspace};
 
 const WORKING: &str = "\u{25D0} Fix the build";
@@ -202,6 +203,57 @@ fn a_tab_being_renamed_keeps_the_list_still() {
             workspace.apply_pending_tab_raises(None, ctx);
         });
         assert_eq!(order(&workspace, &app), [b, a]);
+    });
+}
+
+#[test]
+fn confirming_a_close_after_a_reorder_finds_the_same_tab() {
+    let _vertical_tabs_guard = FeatureFlag::VerticalTabs.override_enabled(true);
+
+    App::test((), |mut app| async move {
+        let (workspace, ids) = workspace_with_tabs(&mut app, 3);
+        let (a, b, c) = (ids[0], ids[1], ids[2]);
+
+        set_title(&workspace, &mut app, c, WORKING);
+        assert_eq!(order(&workspace, &app), [c, a, b]);
+        workspace.read(&app, |workspace, _| {
+            assert_eq!(workspace.tab_indices_of(&[a]), [1]);
+            assert_eq!(workspace.tab_indices_of(&[a, c]), [0, 1]);
+        });
+
+        workspace.update(&mut app, |workspace, ctx| {
+            workspace.remove_tab(1, false, true, ctx);
+        });
+        workspace.read(&app, |workspace, _| {
+            assert!(workspace.tab_indices_of(&[a]).is_empty());
+        });
+        assert_eq!(order(&workspace, &app), [c, b]);
+    });
+}
+
+#[test]
+fn an_open_close_confirmation_keeps_the_list_still() {
+    let _vertical_tabs_guard = FeatureFlag::VerticalTabs.override_enabled(true);
+
+    App::test((), |mut app| async move {
+        let (workspace, ids) = workspace_with_tabs(&mut app, 2);
+        workspace.update(&mut app, |workspace, ctx| {
+            workspace.show_close_session_confirmation_dialog(
+                OpenDialogSource::CloseTab { tab_index: 0 },
+                ctx,
+            );
+        });
+
+        set_title(&workspace, &mut app, ids[1], WORKING);
+        assert_eq!(order(&workspace, &app), ids);
+
+        workspace.update(&mut app, |workspace, ctx| {
+            workspace
+                .current_workspace_state
+                .is_close_session_confirmation_dialog_open = false;
+            workspace.apply_pending_tab_raises(None, ctx);
+        });
+        assert_eq!(order(&workspace, &app), [ids[1], ids[0]]);
     });
 }
 
