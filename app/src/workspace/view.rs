@@ -17,6 +17,7 @@ pub(crate) mod openwarp_launch_modal;
 pub(crate) mod orchestration_launch_modal;
 pub(crate) mod right_panel;
 mod startup_directory;
+pub(crate) mod tab_activity;
 mod tab_grouping;
 #[cfg(test)]
 #[path = "view_tests.rs"]
@@ -120,6 +121,7 @@ use warpui::{
     UpdateModel, UpdateView, View, ViewAsRef, ViewContext, ViewHandle, WeakViewHandle, WindowId,
 };
 
+use self::tab_activity::PendingTabRaises;
 use self::vertical_tabs::telemetry::{VerticalTabsDisplayOption, VerticalTabsTelemetryEvent};
 use self::vertical_tabs::{
     SummaryPaneKind, SummaryPaneKindIcons, VERTICAL_TABS_SETTINGS_BUTTON_POSITION_ID,
@@ -1051,6 +1053,7 @@ pub struct Workspace {
     /// Tracks tab activation order (most-recently-used first).
     /// Each entry is the `pane_group.id()` of the corresponding tab.
     tab_mru_order: Vec<EntityId>,
+    pending_tab_raises: PendingTabRaises,
     pub(crate) hovered_tab_index: Option<TabBarHoverIndex>,
     tab_bar_hover_state: MouseStateHandle,
     tab_fixed_width: Option<f32>,
@@ -3453,6 +3456,7 @@ impl Workspace {
             tabs: Vec::new(),
             active_tab_index: 0,
             tab_mru_order: Vec::new(),
+            pending_tab_raises: PendingTabRaises::default(),
             hovered_tab_index: None,
             tab_bar_hover_state: Default::default(),
             traffic_light_mouse_states: Default::default(),
@@ -3912,7 +3916,8 @@ impl Workspace {
             }
             | TabSettingsChangedEvent::VerticalTabsShowPrLink { .. }
             | TabSettingsChangedEvent::VerticalTabsShowDiffStats { .. }
-            | TabSettingsChangedEvent::HideTitleBarSearchBarInVerticalTabs { .. } => {
+            | TabSettingsChangedEvent::HideTitleBarSearchBarInVerticalTabs { .. }
+            | TabSettingsChangedEvent::VerticalTabsRaiseActiveAgents { .. } => {
                 ctx.notify();
             }
             TabSettingsChangedEvent::VerticalTabsShowDetailsOnHover { .. } => {
@@ -16373,6 +16378,7 @@ impl Workspace {
             }
             pane_group::Event::PaneTitleUpdated => {
                 self.update_window_title(ctx);
+                self.raise_tab_on_agent_activity(&pane_group, ctx);
                 ctx.notify();
             }
             pane_group::Event::ShowCommandSearch(options) => {
@@ -28405,7 +28411,10 @@ impl Workspace {
         let mut tab_data = TabData::new(pane_group);
         tab_data.selected_color = color.map_or(SelectedTabColor::Unset, SelectedTabColor::Color);
         tab_data.draggable_state = draggable_state;
+        let pane_group = tab_data.pane_group.clone();
         self.tabs.insert(index, tab_data);
+        // Known from here on, so the tab stays where it was dropped.
+        self.record_agent_activity(&pane_group, ctx);
         self.activate_tab_internal(index, ctx);
         ctx.notify();
     }

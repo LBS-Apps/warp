@@ -25,7 +25,7 @@ use warpui::platform::keyboard::KeyCode;
 use warpui::text_layout::ClipConfig;
 use warpui::ui_components::components::{Coords, UiComponent, UiComponentStyles};
 use warpui::ui_components::text_input::TextInput;
-use warpui::{AppContext, Entity, ModelContext, SingletonEntity, ViewHandle};
+use warpui::{AppContext, Entity, EntityId, ModelContext, SingletonEntity, ViewHandle};
 
 use crate::BlocklistAIHistoryModel;
 use crate::ai::agent::conversation::ConversationStatus;
@@ -56,6 +56,7 @@ use crate::workspace::tab_group::{TabGroup, TabGroupId};
 use crate::workspace::tab_settings::{
     TabCloseButtonPosition, TabSettings, VerticalTabsDisplayGranularity,
 };
+use crate::workspace::view::tab_activity::AgentActivity;
 use crate::workspace::{
     PaneViewLocator, TabBarDropTargetData, TabBarLocation, TabContextMenuAnchor, WorkspaceAction,
 };
@@ -370,6 +371,8 @@ pub struct TabData {
     pub in_multi_selection: bool,
     /// True when this tab is pinned to the front of the tab list.
     pub pinned: bool,
+    /// Last activity seen per terminal view whose title carries an agent's status mark.
+    pub(crate) agent_activity: HashMap<EntityId, AgentActivity>,
 }
 
 const TAB_COLOR_ICON_PATH: &str = "bundled/svg/ellipse.svg";
@@ -390,6 +393,7 @@ impl TabData {
             group_id: None,
             in_multi_selection: false,
             pinned: false,
+            agent_activity: HashMap::new(),
         }
     }
 

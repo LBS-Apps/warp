@@ -1200,6 +1200,19 @@ impl VerticalTabsPanelState {
         });
     }
 
+    pub(super) fn hovered_pane_group(&self, tabs: &[TabData]) -> Option<EntityId> {
+        let states = self.group_mouse_states.borrow();
+        tabs.iter().map(|tab| tab.pane_group.id()).find(|id| {
+            states.get(id).is_some_and(|handles| {
+                handles
+                    .group
+                    .lock()
+                    .expect("tab hover state lock poisoned")
+                    .is_mouse_over_element()
+            })
+        })
+    }
+
     /// Returns the indices (in original order) of tabs that match the current
     /// search query, either through their own text or by belonging to a tab
     /// group whose displayed name matches. Returns all indices when the query
@@ -4847,7 +4860,7 @@ fn render_title_override(
 ///
 /// Only a known mark followed by a space counts, so a title that merely starts
 /// with a symbol is left alone.
-fn leading_status_mark(terminal_title: &str) -> Option<char> {
+pub(super) fn leading_status_mark(terminal_title: &str) -> Option<char> {
     let mut chars = terminal_title.trim_start().chars();
     let mark = chars.next()?;
     let is_mark = matches!(

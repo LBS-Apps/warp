@@ -1,0 +1,270 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use pathfinder_geometry::vector::vec2f;
+use settings::Setting;
+use warp_core::features::FeatureFlag;
+use warp_errors::report_if_error;
+use warpui::r#async::Timer;
+use warpui::presenter::Presenter;
+use warpui::{App, EntityId, Event, SingletonEntity, ViewHandle, WindowId, WindowInvalidation};
+
+use super::{AgentActivity, POINTER_REST_DELAY};
+use crate::tab::tab_position_id;
+use crate::terminal::model::ansi::Handler;
+use crate::workspace::Workspace;
+use crate::workspace::tab_settings::TabSettings;
+use crate::workspace::view::tests::{initialize_app, mock_workspace};
+
+const WORKING: &str = "\u{25D0} Fix the build";
+const WORKING_NEXT_FRAME: &str = "\u{25D1} Fix the build";
+const STOPPED: &str = "\u{2733} Fix the build";
+
+/// A window with `count` tabs, and the tabs' ids from top to bottom.
+fn workspace_with_tabs(app: &mut App, count: usize) -> (ViewHandle<Workspace>, Vec<EntityId>) {
+    initialize_app(app);
+    app.update(|ctx| {
+        TabSettings::handle(ctx).update(ctx, |settings, ctx| {
+            report_if_error!(settings.use_vertical_tabs.set_value(true, ctx));
+        });
+    });
+    let workspace = mock_workspace(app);
+    workspace.update(app, |workspace, ctx| {
+        while workspace.tab_count() < count {
+            workspace.add_terminal_tab(false, ctx);
+        }
+    });
+    let ids = order(&workspace, app);
+    (workspace, ids)
+}
+
+fn order(workspace: &ViewHandle<Workspace>, app: &App) -> Vec<EntityId> {
+    workspace.read(app, |workspace, _| {
+        workspace
+            .tabs
+            .iter()
+            .map(|tab| tab.pane_group.id())
+            .collect()
+    })
+}
+
+/// Sets the title the way a program does, and reports it through the pane's own title.
+fn set_title(workspace: &ViewHandle<Workspace>, app: &mut App, tab: EntityId, title: &str) {
+    let terminal_view = workspace.read(app, |workspace, ctx| {
+        let tab = workspace
+            .tabs
+            .iter()
+            .find(|candidate| candidate.pane_group.id() == tab)
+            .expect("the tab exists");
+        tab.pane_group.as_ref(ctx).terminal_views(ctx)[0].clone()
+    });
+    terminal_view.update(app, |view, ctx| {
+        view.model.lock().set_title(Some(title.to_owned()));
+        let pane_configuration = view.pane_configuration().clone();
+        pane_configuration.update(ctx, |config, ctx| config.set_title(title, ctx));
+    });
+}
+
+fn draw(app: &mut App, window_id: WindowId, presenter: &Rc<RefCell<Presenter>>) {
+    app.update(|ctx| {
+        let invalidation = WindowInvalidation {
+            updated: ctx.view_ids_for_window(window_id).into_iter().collect(),
+            ..Default::default()
+        };
+        let mut presenter = presenter.borrow_mut();
+        presenter.invalidate(invalidation, ctx);
+        presenter.build_scene(vec2f(1200., 800.), 1., None, ctx);
+    });
+}
+
+/// Moves the pointer across the middle of the row at `index`. One move is not enough:
+/// the row's content consumes the move that enters it, and the row sees the next one.
+fn point_at_row(
+    app: &mut App,
+    window_id: WindowId,
+    presenter: &Rc<RefCell<Presenter>>,
+    index: usize,
+) {
+    draw(app, window_id, presenter);
+    let center = presenter
+        .borrow()
+        .position_cache()
+        .get_position(tab_position_id(index))
+        .expect("the row is drawn")
+        .center();
+    for x_offset in [0., 1., 2.] {
+        let presenter = presenter.clone();
+        app.update(|ctx| {
+            let event = Event::MouseMoved {
+                position: center + vec2f(x_offset, 0.),
+                cmd: false,
+                shift: false,
+                is_synthetic: false,
+            };
+            ctx.simulate_window_event(event, window_id, presenter);
+        });
+    }
+}
+
+#[test]
+fn activity_is_read_from_the_title_mark() {
+    let activity = AgentActivity::from_terminal_title;
+    assert_eq!(activity(WORKING), Some(AgentActivity::Working));
+    assert_eq!(activity(WORKING_NEXT_FRAME), Some(AgentActivity::Working));
+    assert_eq!(activity("\u{2810} Fix it"), Some(AgentActivity::Working));
+    assert_eq!(activity(STOPPED), Some(AgentActivity::Stopped));
+    assert_eq!(activity("~/warp"), None);
+}
+
+#[test]
+fn a_tab_rises_when_its_agent_starts_and_when_it_stops() {
+    let _vertical_tabs_guard = FeatureFlag::VerticalTabs.override_enabled(true);
+
+    App::test((), |mut app| async move {
+        let (workspace, ids) = workspace_with_tabs(&mut app, 3);
+        let (a, b, c) = (ids[0], ids[1], ids[2]);
+        let active = workspace.read(&app, |w, _| w.active_tab_pane_group().id());
+
+        for id in [a, b, c] {
+            set_title(&workspace, &mut app, id, STOPPED);
+        }
+        assert_eq!(
+            order(&workspace, &app),
+            [a, b, c],
+            "an idle agent appearing"
+        );
+
+        set_title(&workspace, &mut app, c, WORKING);
+        assert_eq!(order(&workspace, &app), [c, a, b]);
+
+        set_title(&workspace, &mut app, b, WORKING);
+        assert_eq!(order(&workspace, &app), [b, c, a]);
+
+        set_title(&workspace, &mut app, c, WORKING_NEXT_FRAME);
+        assert_eq!(
+            order(&workspace, &app),
+            [b, c, a],
+            "only the animation moved"
+        );
+
+        set_title(&workspace, &mut app, c, STOPPED);
+        assert_eq!(order(&workspace, &app), [c, b, a]);
+
+        set_title(&workspace, &mut app, c, "~");
+        assert_eq!(order(&workspace, &app), [c, b, a], "the agent exited");
+
+        workspace.read(&app, |w, _| {
+            assert_eq!(w.active_tab_pane_group().id(), active);
+        });
+    });
+}
+
+#[test]
+fn a_raised_tab_stays_below_pinned_tabs() {
+    let _vertical_tabs_guard = FeatureFlag::VerticalTabs.override_enabled(true);
+    let _pinned_tabs_guard = FeatureFlag::PinnedTabs.override_enabled(true);
+
+    App::test((), |mut app| async move {
+        let (workspace, ids) = workspace_with_tabs(&mut app, 3);
+        let (a, b, c) = (ids[0], ids[1], ids[2]);
+        workspace.update(&mut app, |workspace, ctx| {
+            workspace.pin_tab(0, ctx);
+            workspace.pin_tab(1, ctx);
+        });
+
+        set_title(&workspace, &mut app, c, WORKING);
+        set_title(&workspace, &mut app, b, WORKING);
+        assert_eq!(order(&workspace, &app), [a, b, c]);
+
+        workspace.update(&mut app, |workspace, ctx| workspace.unpin_tab(1, ctx));
+        set_title(&workspace, &mut app, c, STOPPED);
+        assert_eq!(order(&workspace, &app), [a, c, b]);
+    });
+}
+
+#[test]
+fn a_tab_being_renamed_keeps_the_list_still() {
+    let _vertical_tabs_guard = FeatureFlag::VerticalTabs.override_enabled(true);
+
+    App::test((), |mut app| async move {
+        let (workspace, ids) = workspace_with_tabs(&mut app, 2);
+        let (a, b) = (ids[0], ids[1]);
+        workspace.update(&mut app, |workspace, _| {
+            workspace.current_workspace_state.set_tab_being_renamed(0);
+        });
+
+        set_title(&workspace, &mut app, b, WORKING);
+        assert_eq!(order(&workspace, &app), [a, b]);
+
+        workspace.update(&mut app, |workspace, ctx| {
+            workspace.current_workspace_state.clear_tab_being_renamed();
+            workspace.apply_pending_tab_raises(None, ctx);
+        });
+        assert_eq!(order(&workspace, &app), [b, a]);
+    });
+}
+
+#[test]
+fn a_row_does_not_move_while_the_pointer_is_choosing() {
+    let _vertical_tabs_guard = FeatureFlag::VerticalTabs.override_enabled(true);
+
+    App::test((), |mut app| async move {
+        let (workspace, ids) = workspace_with_tabs(&mut app, 3);
+        let (a, b, c) = (ids[0], ids[1], ids[2]);
+        let window_id = workspace.read(&app, |workspace, _| workspace.window_id);
+        workspace.update(&mut app, |workspace, _| {
+            workspace.vertical_tabs_panel_open = true;
+        });
+        let presenter = Rc::new(RefCell::new(Presenter::new(window_id)));
+
+        let hovered = |app: &App| {
+            workspace.read(app, |workspace, _| {
+                workspace
+                    .vertical_tabs_panel
+                    .hovered_pane_group(&workspace.tabs)
+            })
+        };
+
+        point_at_row(&mut app, window_id, &presenter, 0);
+        assert_eq!(hovered(&app), Some(a));
+        set_title(&workspace, &mut app, c, WORKING);
+        assert_eq!(order(&workspace, &app), [a, b, c]);
+
+        point_at_row(&mut app, window_id, &presenter, 1);
+        assert_eq!(hovered(&app), Some(b));
+        Timer::after(POINTER_REST_DELAY + Duration::from_millis(300)).await;
+        assert_eq!(order(&workspace, &app), [a, b, c], "went on to another row");
+
+        Timer::after(POINTER_REST_DELAY).await;
+        assert_eq!(order(&workspace, &app), [c, a, b], "rested on one row");
+    });
+}
+
+#[test]
+fn the_setting_turns_it_off() {
+    let _vertical_tabs_guard = FeatureFlag::VerticalTabs.override_enabled(true);
+
+    App::test((), |mut app| async move {
+        let (workspace, ids) = workspace_with_tabs(&mut app, 2);
+        let set_enabled = |app: &mut App, enabled| {
+            app.update(|ctx| {
+                TabSettings::handle(ctx).update(ctx, |settings, ctx| {
+                    report_if_error!(
+                        settings
+                            .vertical_tabs_raise_active_agents
+                            .set_value(enabled, ctx)
+                    );
+                });
+            });
+        };
+
+        set_enabled(&mut app, false);
+        set_title(&workspace, &mut app, ids[1], WORKING);
+        assert_eq!(order(&workspace, &app), ids);
+
+        set_enabled(&mut app, true);
+        set_title(&workspace, &mut app, ids[1], STOPPED);
+        assert_eq!(order(&workspace, &app), [ids[1], ids[0]]);
+    });
+}
