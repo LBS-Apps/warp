@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Offline speech to text for the microphone button: transcribe FILE.wav, prints the text.
+
+Runs whisper.cpp (`brew install whisper-cpp`) on this machine; nothing is uploaded.
+Expects next to this script:
+  model.bin      whisper.cpp model that writes the text, trained on the main language
+  language.bin   small multilingual whisper.cpp model that only tells the languages apart
+  vad.bin        Silero voice-activity model for whisper.cpp
+  hints.json     {"he": "...", "en": "..."}: the languages spoken, main one first, each with a
+                 sentence in the style its text should have (spelling, mixed-in foreign words)
+
+Whisper writes a whole recording in one language, and a model trained on one language hears
+everything as that language. So the recording is cut at its pauses, the small model names the
+language of each piece, and neighbours in the same language are put back together.
+Input is what Warp records: 16 kHz, mono, 16 bit.
+"""
+import array
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import wave
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+TOOL_FOLDERS = ['/opt/homebrew/bin', '/usr/local/bin']
+RATE = 16000
+FRAME = RATE // 50  # 20 ms
+MIN_PAUSE = 14  # frames: 0.28 s
+MIN_PIECE = 50  # frames: 1 s
+MAX_PIECE = 1350  # frames: 27 s, whisper reads at most 30 s at a time
+PAD = 8  # frames of quiet kept around a piece
+
+
+def tool(name):
+    for folder in TOOL_FOLDERS:
+        path = os.path.join(folder, name)
+        if os.access(path, os.X_OK):
+            return path
+    sys.exit(f'{name} not found (brew install whisper-cpp)')
+
+
+def beside(name):
+    return os.path.join(HERE, name)
+
+
+def run(args):
+    done = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if done.returncode != 0:
+        sys.exit(f'{os.path.basename(args[0])} failed: {done.stderr.decode("utf-8", "replace")[-400:]}')
+    return done.stdout.decode('utf-8', 'replace')
+
+
+def has_speech(path):
+    out = run([tool('whisper-vad-speech-segments'), '-t', '4', '-np', '-vm', beside('vad.bin'), '-f', path])
+    return 'Speech segment 0' in out
+
+
+def pieces(samples):
+    """[start, end] frame ranges of speech between pauses."""
+    count = len(samples) // FRAME
+    loud = [sum(map(abs, samples[i * FRAME:(i + 1) * FRAME])) / FRAME for i in range(count)]
+    ranked = sorted(loud)
+    floor, peak = ranked[count // 20], ranked[count * 95 // 100]
+    limit = floor + (peak - floor) * 0.06
+    spoken, start, quiet = [], None, 0
+    for i, level in enumerate(loud):
+        if level > limit:
+            start, quiet = (i if start is None else start), 0
+        elif start is not None:
+            quiet += 1
+            if quiet >= MIN_PAUSE:
+                spoken.append([start, i - quiet + 1])
+                start, quiet = None, 0
+    if start is not None:
+        spoken.append([start, count])
+    # A piece too short to tell its language joins the neighbour it is closest to.
+    while len(spoken) > 1:
+        i = min(range(len(spoken)), key=lambda n: spoken[n][1] - spoken[n][0])
+        if spoken[i][1] - spoken[i][0] >= MIN_PIECE:
+            break
+        before = spoken[i][0] - spoken[i - 1][1] if i else float('inf')
+        after = spoken[i + 1][0] - spoken[i][1] if i + 1 < len(spoken) else float('inf')
+        j = i - 1 if before <= after else i
+        spoken[j:j + 2] = [[spoken[j][0], spoken[j + 1][1]]]
+    out = []
+    for a, b in spoken:
+        while b - a > MAX_PIECE:  # no pause for 27 s: cut at the quietest moment
+            cut = min(range(a + MAX_PIECE // 2, a + MAX_PIECE), key=loud.__getitem__)
+            out.append([a, cut])
+            a = cut
+        out.append([a, b])
+    return out
+
+
+class Recording:
+    def __init__(self, samples, folder):
+        self.samples, self.folder, self.saved = samples, folder, 0
+
+    def whisper(self, model, ranges, *options):
+        """whisper.cpp's JSON result for each range; the model is loaded once for all of them."""
+        args = [tool('whisper-cli'), '-m', beside(model), '-t', '4', '-np', '-oj', *options]
+        paths = []
+        for a, b in ranges:
+            path = os.path.join(self.folder, str(self.saved))
+            self.saved += 1
+            with wave.open(path + '.wav', 'wb') as out:
+                out.setframerate(RATE)
+                out.setnchannels(1)
+                out.setsampwidth(2)
+                out.writeframes(self.samples[max(0, a - PAD) * FRAME:(b + PAD) * FRAME].tobytes())
+            args += ['-f', path + '.wav', '-of', path]
+            paths.append(path + '.json')
+        run(args)
+        results = []
+        for path in paths:
+            with open(path, encoding='utf-8', errors='replace') as f:
+                results.append(json.load(f))
+        return results
+
+
+def main():
+    path = sys.argv[1]
+    with wave.open(path) as wav:
+        if (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) != (RATE, 1, 2):
+            sys.exit('expected 16 kHz mono 16 bit')
+        samples = array.array('h', wav.readframes(wav.getnframes()))
+    if len(samples) < RATE // 4 or not has_speech(path):
+        return
+    with open(beside('hints.json'), encoding='utf-8') as f:
+        hints = json.load(f)
+    with tempfile.TemporaryDirectory() as folder:
+        recording = Recording(samples, folder)
+        found = pieces(samples)
+        spoken = []  # [language, start, end]
+        for (a, b), result in zip(found, recording.whisper('language.bin', found, '-dl')):
+            language = result['result']['language']
+            language = language if language in hints else next(iter(hints))
+            if spoken and spoken[-1][0] == language and b - spoken[-1][1] <= MAX_PIECE:
+                spoken[-1][2] = b
+            else:
+                spoken.append([language, a, b])
+        texts = {}
+        for language in {part[0] for part in spoken}:
+            mine = [n for n, part in enumerate(spoken) if part[0] == language]
+            results = recording.whisper('model.bin', [spoken[n][1:] for n in mine],
+                                        '-nt', '-l', language, '--prompt', hints[language])
+            for n, result in zip(mine, results):
+                texts[n] = ' '.join(part['text'].strip() for part in result['transcription'])
+    if os.environ.get('VOICE_DEBUG'):
+        for n, (language, a, b) in enumerate(spoken):
+            print(f'{language} {a / 50:.1f}-{b / 50:.1f}', file=sys.stderr)
+    print(re.sub(r'\s+', ' ', ' '.join(texts[n] for n in sorted(texts))).strip())
+
+
+main()

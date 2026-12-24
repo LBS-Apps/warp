@@ -1605,7 +1605,7 @@ impl AgentInputFooter {
             AgentToolbarItemKind::VoiceInput => {
                 #[cfg(feature = "voice_input")]
                 {
-                    let enabled = AISettings::as_ref(app).is_voice_input_enabled(app);
+                    let enabled = Self::is_cli_voice_input_enabled(app);
                     enabled.then(|| ChildView::new(&self.mic_button).finish())
                 }
                 #[cfg(not(feature = "voice_input"))]
@@ -1893,6 +1893,25 @@ impl AgentInputFooter {
 
     // ── CLI agent voice input (self-contained, bypasses editor) ──────
 
+    /// Whether recordings are transcribed on this machine, which needs neither Warp AI nor a quota.
+    #[cfg(feature = "voice_input")]
+    fn is_cli_voice_input_local() -> bool {
+        cfg_if::cfg_if! {
+            if #[cfg(target_family = "wasm")] {
+                false
+            } else {
+                crate::voice::local::is_available()
+            }
+        }
+    }
+
+    #[cfg(feature = "voice_input")]
+    fn is_cli_voice_input_enabled(app: &AppContext) -> bool {
+        let ai_settings = AISettings::as_ref(app);
+        ai_settings.is_voice_input_enabled(app)
+            || (Self::is_cli_voice_input_local() && *ai_settings.voice_input_enabled_internal)
+    }
+
     /// Toggle voice input for CLI agent mode. Records audio and writes the
     /// transcription directly to the PTY, bypassing the editor voice flow.
     #[cfg(feature = "voice_input")]
@@ -1901,11 +1920,12 @@ impl AgentInputFooter {
         source: &voice_input::VoiceInputToggledFrom,
         ctx: &mut ViewContext<Self>,
     ) {
-        if !UserWorkspaces::as_ref(ctx).is_voice_enabled() {
+        let is_local = Self::is_cli_voice_input_local();
+        if !is_local && !UserWorkspaces::as_ref(ctx).is_voice_enabled() {
             return;
         }
 
-        if !AISettings::as_ref(ctx).is_voice_input_enabled(ctx) {
+        if !Self::is_cli_voice_input_enabled(ctx) {
             return;
         }
 
@@ -1920,7 +1940,7 @@ impl AgentInputFooter {
 
         match self.cli_voice_input_lifecycle.state() {
             VoiceInputLifecycleState::Idle => {
-                if !crate::ai::AIRequestUsageModel::as_ref(ctx).can_request_voice() {
+                if !is_local && !crate::ai::AIRequestUsageModel::as_ref(ctx).can_request_voice() {
                     self.show_cli_voice_error_toast("Voice input limit reached", ctx);
                     return;
                 }
@@ -1944,7 +1964,11 @@ impl AgentInputFooter {
                             );
                         }
 
-                        if matches!(*source, voice_input::VoiceInputToggledFrom::Button) {
+                        // The first-time setup also claims the Fn key, which a button alone
+                        // has no need for.
+                        if !is_local
+                            && matches!(*source, voice_input::VoiceInputToggledFrom::Button)
+                        {
                             self.maybe_show_first_time_cli_voice_toast(ctx);
                         }
 

@@ -2284,6 +2284,10 @@ pub(crate) fn initialize_app(
     #[cfg(feature = "voice_input")]
     ctx.add_singleton_model(voice_input::VoiceInput::new);
     ctx.add_singleton_model(|_| {
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(local) = voice::local::LocalTranscriber::new() {
+            return VoiceTranscriber::new(Arc::new(local));
+        }
         VoiceTranscriber::new(Arc::new(ServerVoiceTranscriber::new(server_api.clone())))
     });
 

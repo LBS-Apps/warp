@@ -12,8 +12,8 @@
 #   script/build-local-macos --dev      # debug build (fast, for iterating)
 #   ~/warp/script/build-local-macos     # from anywhere
 #
-# Refuses to start on battery: a full build pins every core for the better part
-# of an hour, which drains a laptop battery faster than it can finish.
+# On battery it builds and says so: a full build pins every core for a good while.
+# Only an unattended run (WARPOSS_UNATTENDED=1, the weekly updater) is refused.
 
 set -euo pipefail
 
@@ -46,9 +46,11 @@ case "$BATT" in
   *"AC Power"*) ;;
   *)
     PCT="$(printf '%s\n' "$BATT" | grep -oE '[0-9]+%' || true)"
-    echo "Refusing to build on battery power (currently ${PCT%%$'\n'*})." >&2
-    echo "A ${PROFILE} build pins all cores for up to an hour. Plug in and rerun." >&2
-    exit 1 ;;
+    echo "On battery power (currently ${PCT%%$'\n'*}); a ${PROFILE} build pins all cores." >&2
+    if [ -n "${WARPOSS_UNATTENDED:-}" ]; then
+      echo "Unattended run: refusing. Plug in and rerun." >&2
+      exit 1
+    fi ;;
 esac
 
 # --- disk gate --------------------------------------------------------------
@@ -80,7 +82,7 @@ if ! echo 'kernel void t() {}' | xcrun metal -x metal -c - -o /dev/null 2>/dev/n
   xcodebuild -downloadComponent MetalToolchain
 fi
 
-echo "Building ${PROFILE} bundle on AC power, ${FREE_GB}GB free..."
+echo "Building ${PROFILE} bundle, ${FREE_GB}GB free..."
 START=$(date +%s)
 
 # caffeinate: a sleeping laptop mid-link wastes the whole build.
