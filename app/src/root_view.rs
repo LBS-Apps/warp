@@ -631,6 +631,37 @@ fn open_launch_config(arg: &OpenLaunchConfigArg, ctx: &mut AppContext) {
     );
 }
 
+/// Opens a single-window launch config in a window nobody has used yet, instead of beside it. The
+/// active window goes first. Returns false, and opens nothing, when there is no such window.
+pub fn open_launch_config_in_unused_window(
+    launch_config: &launch_config::LaunchConfig,
+    ctx: &mut AppContext,
+) -> bool {
+    let [window_template] = launch_config.windows.as_slice() else {
+        return false;
+    };
+    if window_template.tabs.is_empty() {
+        return false;
+    }
+    let quake_window_id = quake_mode_window_id();
+    let active_window_id = ctx.windows().active_window();
+    let unused = WorkspaceRegistry::as_ref(ctx)
+        .all_workspaces(ctx)
+        .into_iter()
+        .filter(|(window_id, workspace)| {
+            Some(*window_id) != quake_window_id && workspace.as_ref(ctx).is_unused(ctx)
+        })
+        .max_by_key(|(window_id, _)| Some(*window_id) == active_window_id);
+    let Some((window_id, workspace)) = unused else {
+        return false;
+    };
+    workspace.update(ctx, |workspace, ctx| {
+        workspace.replace_unused_tab_with_launch_config_window(window_template.clone(), ctx);
+    });
+    ctx.windows().show_window_and_focus_app(window_id);
+    true
+}
+
 fn requires_post_onboarding_login(
     is_logged_in: bool,
     ai_enabled: bool,

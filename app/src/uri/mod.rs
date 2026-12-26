@@ -33,8 +33,8 @@ use crate::features::FeatureFlag;
 use crate::launch_configs::launch_config::LaunchConfig;
 use crate::linear::{LinearAction, LinearIssueWork};
 use crate::root_view::{
-    NewWorkspaceSource, OpenLaunchConfigArg, open_new_window_get_handles,
-    open_new_with_workspace_source,
+    NewWorkspaceSource, OpenLaunchConfigArg, open_launch_config_in_unused_window,
+    open_new_window_get_handles, open_new_with_workspace_source,
 };
 use crate::server::ids::ServerId;
 use crate::server::telemetry::{LaunchConfigUiLocation, TelemetryEvent};
@@ -230,6 +230,11 @@ impl UriHost {
                     if let Some(config) =
                         find_matching_config(desired_config_path.as_str(), &configs)
                     {
+                        if launch_url_reuses_unused_window(url)
+                            && open_launch_config_in_unused_window(config, ctx)
+                        {
+                            return;
+                        }
                         ctx.dispatch_global_action(
                             "root_view:open_launch_config",
                             &OpenLaunchConfigArg {
@@ -871,6 +876,13 @@ fn handle_tab_config_uri(primary_window_id: Option<WindowId>, url: &Url, ctx: &m
             workspace.open_tab_config(config, ctx);
         }
     });
+}
+
+/// Whether a launch link asks, with `reuse_unused_window=1`, to open in a window nobody has used yet
+/// (the empty one the app starts with) instead of beside it.
+fn launch_url_reuses_unused_window(url: &Url) -> bool {
+    url.query_pairs()
+        .any(|(key, value)| key == "reuse_unused_window" && value == "1")
 }
 
 /// Whether a launch link names a saved launch configuration. A link that does not must not replace

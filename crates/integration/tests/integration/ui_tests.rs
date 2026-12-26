@@ -123,6 +123,7 @@ integration_tests! {
     test_open_launch_config_with_custom_size,
     test_launch_config_single_child_branch,
     test_open_launch_config_in_active_window,
+    test_open_launch_config_in_unused_window,
     test_with_launch_config_with_active_tab_index,
     test_with_launch_config_with_active_pane,
     test_with_launch_config_with_no_active_pane,

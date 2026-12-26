@@ -37,6 +37,16 @@ fn test_find_matching_config() {
 }
 
 #[test]
+fn a_launch_link_reuses_the_unused_window_only_when_asked() {
+    let reuses = |link: &str| launch_url_reuses_unused_window(&link.parse().unwrap());
+
+    assert!(reuses("warp://launch/name?reuse_unused_window=1"));
+    assert!(!reuses("warp://launch/name"));
+    assert!(!reuses("warp://launch/name?reuse_unused_window=0"));
+    assert!(!reuses("warp://launch/reuse_unused_window=1"));
+}
+
+#[test]
 fn test_find_matching_config_with_spaces() {
     let mut configs: Vec<LaunchConfig> = vec![];
     for i in 0..3 {

@@ -290,6 +290,38 @@ pub fn test_open_launch_config_in_active_window() -> Builder {
         )
 }
 
+/// The window the app starts with has been through a whole shell startup, and still counts as unused.
+pub fn test_open_launch_config_in_unused_window() -> Builder {
+    fn open(expected: bool) -> TestStep {
+        new_step_with_default_assertions("Open a launch configuration in an unused window")
+            .with_action(move |app, _, _| {
+                let opened = app.update(|ctx| {
+                    warp::root_view::open_launch_config_in_unused_window(
+                        &warp::launch_configs::launch_config::make_mock_single_window_launch_config(
+                        ),
+                        ctx,
+                    )
+                });
+                assert_eq!(opened, expected);
+            })
+            .set_post_step_pause(Duration::from_secs(1))
+    }
+
+    new_builder()
+        .with_step(wait_until_bootstrapped_single_pane_for_tab(0))
+        .with_step(
+            open(true)
+                .add_assertion(assert_num_windows_open(1))
+                .add_assertion(assert_tab_count(2)),
+        )
+        .with_step(wait_until_bootstrapped_single_pane_for_tab(0))
+        .with_step(
+            open(false)
+                .add_assertion(assert_num_windows_open(1))
+                .add_assertion(assert_tab_count(2)),
+        )
+}
+
 pub fn test_with_launch_config_with_active_tab_index() -> Builder {
     use warp::launch_configs::launch_config::{
         LaunchConfig, PaneMode, PaneTemplateType, SplitDirection, TabTemplate, WindowTemplate,
