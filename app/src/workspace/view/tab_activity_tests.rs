@@ -14,6 +14,7 @@ use super::{AgentActivity, POINTER_REST_DELAY};
 use crate::tab::tab_position_id;
 use crate::terminal::model::ansi::Handler;
 use crate::workspace::Workspace;
+use crate::workspace::tab_group::TabGroupId;
 use crate::workspace::tab_settings::TabSettings;
 use crate::workspace::view::OpenDialogSource;
 use crate::workspace::view::tests::{initialize_app, mock_workspace};
@@ -149,15 +150,77 @@ fn a_tab_rises_when_its_agent_starts_and_when_it_stops() {
             "only the animation moved"
         );
 
-        set_title(&workspace, &mut app, c, STOPPED);
-        assert_eq!(order(&workspace, &app), [c, b, a]);
+        set_title(&workspace, &mut app, b, STOPPED);
+        assert_eq!(order(&workspace, &app), [c, b, a], "below the working one");
 
-        set_title(&workspace, &mut app, c, "~");
-        assert_eq!(order(&workspace, &app), [c, b, a], "the agent exited");
+        set_title(&workspace, &mut app, c, STOPPED);
+        assert_eq!(order(&workspace, &app), [c, b, a], "the latest to stop");
+
+        set_title(&workspace, &mut app, b, WORKING);
+        set_title(&workspace, &mut app, b, "~");
+        assert_eq!(order(&workspace, &app), [b, c, a], "the agent exited");
 
         workspace.read(&app, |w, _| {
             assert_eq!(w.active_tab_pane_group().id(), active);
         });
+    });
+}
+
+#[test]
+fn a_working_tab_never_sinks_below_quiet_ones() {
+    let _vertical_tabs_guard = FeatureFlag::VerticalTabs.override_enabled(true);
+
+    App::test((), |mut app| async move {
+        let (workspace, ids) = workspace_with_tabs(&mut app, 4);
+        let (a, b, c, d) = (ids[0], ids[1], ids[2], ids[3]);
+
+        // One agent works for an hour while the others come and go.
+        set_title(&workspace, &mut app, d, WORKING);
+        for id in [a, b, c] {
+            set_title(&workspace, &mut app, id, WORKING);
+            set_title(&workspace, &mut app, id, STOPPED);
+        }
+        assert_eq!(order(&workspace, &app), [d, c, b, a]);
+
+        // A quiet tab put above it by hand goes back below at the next change.
+        workspace.update(&mut app, |workspace, ctx| {
+            workspace.hop_tab_to_index(3, 0, ctx);
+        });
+        assert_eq!(order(&workspace, &app), [a, d, c, b]);
+        set_title(&workspace, &mut app, b, WORKING);
+        assert_eq!(order(&workspace, &app), [b, d, a, c]);
+    });
+}
+
+#[test]
+fn a_grouped_tab_is_ordered_inside_its_group() {
+    let _vertical_tabs_guard = FeatureFlag::VerticalTabs.override_enabled(true);
+    let _grouped_tabs_guard = FeatureFlag::GroupedTabs.override_enabled(true);
+
+    App::test((), |mut app| async move {
+        let (workspace, ids) = workspace_with_tabs(&mut app, 5);
+        let (a, b, c, d, e) = (ids[0], ids[1], ids[2], ids[3], ids[4]);
+        workspace.update(&mut app, |workspace, _| {
+            let group_id = TabGroupId::new();
+            for tab in &mut workspace.tabs[1..4] {
+                tab.group_id = Some(group_id);
+            }
+        });
+
+        set_title(&workspace, &mut app, c, WORKING);
+        set_title(&workspace, &mut app, d, WORKING);
+        assert_eq!(order(&workspace, &app), [a, d, c, b, e]);
+        set_title(&workspace, &mut app, d, STOPPED);
+        assert_eq!(order(&workspace, &app), [a, c, d, b, e]);
+
+        set_title(&workspace, &mut app, e, WORKING);
+        assert_eq!(order(&workspace, &app), [e, a, c, d, b]);
+        set_title(&workspace, &mut app, e, STOPPED);
+        assert_eq!(
+            order(&workspace, &app),
+            [e, a, c, d, b],
+            "the group's working tab does not count outside it"
+        );
     });
 }
 
@@ -179,7 +242,7 @@ fn a_raised_tab_stays_below_pinned_tabs() {
         assert_eq!(order(&workspace, &app), [a, b, c]);
 
         workspace.update(&mut app, |workspace, ctx| workspace.unpin_tab(1, ctx));
-        set_title(&workspace, &mut app, c, STOPPED);
+        set_title(&workspace, &mut app, b, STOPPED);
         assert_eq!(order(&workspace, &app), [a, c, b]);
     });
 }

@@ -580,7 +580,7 @@ define_settings_group!(TabSettings, settings: [
         surface: settings::SettingSurfaces::GUI,
         private: false,
         toml_path: "appearance.vertical_tabs.raise_active_agents",
-        description: "Whether a vertical tab moves to the top of the list when an agent in it starts or stops working.",
+        description: "Whether vertical tabs with a working agent stay at the top of the list, followed by the latest to stop.",
     },
     header_toolbar_chip_selection: HeaderToolbarChipSelection,
     new_tab_placement: NewTabPlacement,
