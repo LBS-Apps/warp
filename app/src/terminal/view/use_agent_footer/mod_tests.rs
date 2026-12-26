@@ -529,3 +529,72 @@ fn insert_cli_agent_voice_text_hermes_multiline_uses_bracketed_paste_without_sub
         assert_eq!(writes[0], expected_paste);
     })
 }
+
+#[cfg(feature = "voice_input")]
+#[test]
+fn lone_microphone_shares_the_bottom_line_of_a_full_screen_agent() {
+    use crate::ai::blocklist::agent_view::agent_input_footer::toolbar_item::AgentToolbarItemKind;
+    use crate::terminal::session_settings::{CLIAgentToolbarChipSelection, SessionSettings};
+
+    App::test((), |mut app| async move {
+        initialize_app_for_terminal_view(&mut app);
+        let terminal = add_window_with_terminal(&mut app, None);
+
+        let set_toolbar = |app: &mut App, left: Vec<AgentToolbarItemKind>| {
+            SessionSettings::handle(app).update(app, |settings, ctx| {
+                settings
+                    .cli_agent_footer_chip_selection
+                    .set_value(
+                        CLIAgentToolbarChipSelection::Custom {
+                            left,
+                            right: vec![AgentToolbarItemKind::VoiceInput],
+                        },
+                        ctx,
+                    )
+                    .unwrap();
+            });
+        };
+        let is_inline = |app: &mut App| {
+            terminal.read(app, |view, ctx| {
+                // Rendering holds the model lock, which every check on this path has to respect.
+                view.render(ctx);
+                view.use_agent_footer.as_ref(ctx).render(ctx);
+                view.use_agent_footer
+                    .as_ref(ctx)
+                    .is_voice_button_inline(&view.model.lock(), ctx)
+            })
+        };
+
+        set_toolbar(&mut app, vec![]);
+        terminal.update(&mut app, |view, ctx| {
+            CLIAgentSessionsModel::handle(ctx).update(ctx, |sessions, ctx| {
+                sessions.set_session(
+                    view.view_id,
+                    CLIAgentSession {
+                        agent: CLIAgent::Claude,
+                        status: CLIAgentSessionStatus::InProgress,
+                        session_context: CLIAgentSessionContext::default(),
+                        input_state: CLIAgentInputState::Closed,
+                        should_auto_toggle_input: false,
+                        listener: None,
+                        remote_host: None,
+                        plugin_version: None,
+                        draft_text: None,
+                        custom_command_prefix: None,
+                        received_rich_notification: false,
+                    },
+                    ctx,
+                );
+            });
+        });
+        assert!(!is_inline(&mut app), "outside the full-screen view");
+
+        terminal.update(&mut app, |view, _| {
+            view.model.lock().enter_alt_screen(true);
+        });
+        assert!(is_inline(&mut app));
+
+        set_toolbar(&mut app, vec![AgentToolbarItemKind::Settings]);
+        assert!(!is_inline(&mut app), "other items need the strip");
+    });
+}

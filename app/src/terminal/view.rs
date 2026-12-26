@@ -29111,17 +29111,29 @@ impl View for TerminalView {
                         self.render_block_list_element(&model, input_mode, true, app)
                     };
 
-                    column.add_child(Shrinkable::new(1., output_area).finish());
-
                     // Suppress the "Use agent" footer when the nested program is
                     // Warp's own TUI (`warp_tui`) — it's already an agent surface,
                     // so the outer footer would just stack on top of it. Other
                     // full-screen TUIs (vim, htop, …) still get the footer.
-                    if model.is_alt_screen_active()
+                    let shows_footer = model.is_alt_screen_active()
                         && !self.is_running_warp_tui(&model, app)
-                        && self.should_render_use_agent_footer(&model, app)
+                        && self.should_render_use_agent_footer(&model, app);
+
+                    if shows_footer
+                        && did_wrap_terminal_size
+                        && self
+                            .use_agent_footer
+                            .as_ref(app)
+                            .is_voice_button_inline(&model, app)
                     {
-                        column.add_child(ChildView::new(&self.use_agent_footer).finish());
+                        let output_area =
+                            self.render_inline_voice_button(output_area, &model, appearance, app);
+                        column.add_child(Shrinkable::new(1., output_area).finish());
+                    } else {
+                        column.add_child(Shrinkable::new(1., output_area).finish());
+                        if shows_footer {
+                            column.add_child(ChildView::new(&self.use_agent_footer).finish());
+                        }
                     }
 
                     let input_box_visible = self.is_input_box_visible(&model, app);

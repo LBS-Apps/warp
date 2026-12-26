@@ -17,6 +17,7 @@ use crate::terminal::shared_session::{
     SharedSessionActionSource, SharedSessionScrollbackType, SharedSessionSource,
 };
 use crate::util::image::{MAX_IMAGE_SIZE_BYTES_FOR_CLI_AGENT, MIME_SNIFF_BYTES, infer_mime_type};
+mod inline_voice_button;
 mod warpify_footer;
 
 use std::path::Path;
@@ -1368,6 +1369,20 @@ impl UseAgentToolbar {
         self.warpify_footer_view.as_ref(app).is_active()
     }
 
+    /// Whether the footer is a lone microphone that goes on the agent's own bottom line instead of
+    /// in a strip below it.
+    pub(in crate::terminal) fn is_voice_button_inline(
+        &self,
+        terminal_model: &TerminalModel,
+        app: &AppContext,
+    ) -> bool {
+        !self.is_warpify_active(app)
+            && self
+                .agent_input_footer
+                .as_ref(app)
+                .is_voice_button_inline(terminal_model, app)
+    }
+
     /// Returns whether there's a current CLI agent (like Claude Code).
     #[cfg(feature = "voice_input")]
     pub fn has_cli_agent(&self, app: &AppContext) -> bool {
@@ -1434,8 +1449,12 @@ impl View for UseAgentToolbar {
             if !cli_agent.supports_cli_agent_footer() {
                 return Empty::new().finish();
             }
-            let mut container = Container::new(ChildView::new(&self.agent_input_footer).finish())
-                .with_horizontal_padding(*super::PADDING_LEFT);
+            let footer = ChildView::new(&self.agent_input_footer).finish();
+            if self.is_voice_button_inline(&self.terminal_model.lock(), app) {
+                return footer;
+            }
+            let mut container =
+                Container::new(footer).with_horizontal_padding(*super::PADDING_LEFT);
 
             // Apply the alt screen background on this outer container so it covers
             // the horizontal padding area as well, preventing a visible color mismatch

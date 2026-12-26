@@ -1663,7 +1663,46 @@ impl AgentInputFooter {
         }
     }
 
+    fn is_voice_only_cli_toolbar(app: &AppContext) -> bool {
+        SessionSettings::as_ref(app)
+            .cli_agent_footer_chip_selection
+            .all_items()
+            == [AgentToolbarItemKind::VoiceInput]
+    }
+
+    /// Whether a full-screen CLI agent gets the microphone on its own bottom line: it is the only
+    /// item the user kept in the toolbar, so nothing else needs the strip below the agent.
+    pub(crate) fn is_voice_button_inline(
+        &self,
+        terminal_model: &TerminalModel,
+        app: &AppContext,
+    ) -> bool {
+        cfg_if::cfg_if! {
+            if #[cfg(feature = "voice_input")] {
+                Self::is_voice_only_cli_toolbar(app)
+                    && Self::is_cli_voice_input_enabled(app)
+                    && terminal_model.is_alt_screen_active()
+                    && !terminal_model.shared_session_status().is_viewer()
+                    && self.is_cli_agent_session_active(app)
+                    && !self.has_active_cli_agent_input_session(app)
+            } else {
+                let _ = (terminal_model, app);
+                false
+            }
+        }
+    }
+
     fn render_cli_mode_footer(&self, app: &AppContext) -> Box<dyn Element> {
+        #[cfg(feature = "voice_input")]
+        if self.is_voice_button_inline(&self.terminal_model.lock(), app) {
+            return EventHandler::new(ChildView::new(&self.mic_button).finish())
+                .on_right_mouse_down(|ctx, _, position, _| {
+                    ctx.dispatch_typed_action(AgentInputFooterAction::ShowContextMenu { position });
+                    DispatchEventResult::StopPropagation
+                })
+                .finish();
+        }
+
         let appearance = Appearance::as_ref(app);
         let cli_icon_size = ButtonSize::AgentInputButton.icon_size(appearance, app);
 
@@ -1713,8 +1752,10 @@ impl AgentInputFooter {
             .with_run_spacing(4.)
             .with_spacing(4.);
 
-        // CLI agent brand icon is always rendered (not configurable).
-        if let Some(agent) = self.cli_agent(app)
+        // The CLI agent brand icon is not configurable, but a user who kept only the microphone
+        // wants nothing beside it.
+        if !Self::is_voice_only_cli_toolbar(app)
+            && let Some(agent) = self.cli_agent(app)
             && let Some(icon) = agent.icon()
         {
             let icon_color = agent
