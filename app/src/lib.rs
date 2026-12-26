@@ -1580,6 +1580,14 @@ pub(crate) fn initialize_app(
                 warpui_extras::secure_storage::register_with_fallback(&secure_storage_service_name, warp_core::paths::state_dir(), ctx)
             } else if #[cfg(target_os = "windows")] {
                 warpui_extras::secure_storage::register_with_dir(&secure_storage_service_name, warp_core::paths::state_dir(), ctx)
+            } else if #[cfg(target_os = "macos")] {
+                // WarpOss has no Apple team, so to the keychain each build is a different app: the
+                // first start after every update would stand still behind a password prompt.
+                if ChannelState::channel() == warp_core::channel::Channel::Oss {
+                    warpui_extras::secure_storage::register_private_files(&secure_storage_service_name, warp_core::paths::state_dir(), ctx);
+                } else {
+                    warpui_extras::secure_storage::register(&secure_storage_service_name, ctx);
+                }
             } else {
                 warpui_extras::secure_storage::register(&secure_storage_service_name, ctx);
             }

@@ -10,6 +10,8 @@
 #[cfg_attr(target_os = "windows", path = "windows.rs")]
 mod imp;
 mod noop;
+#[cfg(target_os = "macos")]
+mod private_files;
 mod unavailable;
 
 // Treat this as a noop on web, as there is no backing storage which is "secure".
@@ -66,6 +68,18 @@ pub fn register_noop(service_name: &str, ctx: &mut warpui_core::AppContext) {
 /// Reads report missing values, while writes and removals succeed without accessing storage.
 pub fn register_unavailable(ctx: &mut warpui_core::AppContext) {
     ctx.add_singleton_model(|_| -> Model { Box::new(unavailable::SecureStorage) });
+}
+
+/// Registers a provider that keeps the values in owner-only files under `parent_dir`, not in the keychain.
+#[cfg(target_os = "macos")]
+pub fn register_private_files(
+    service_name: &str,
+    parent_dir: std::path::PathBuf,
+    ctx: &mut warpui_core::AppContext,
+) {
+    ctx.add_singleton_model(|_| -> Model {
+        Box::new(private_files::SecureStorage::new(service_name, parent_dir))
+    });
 }
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
