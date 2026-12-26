@@ -1240,14 +1240,16 @@ fn make_rtl_test_cell_layout() -> CellLayout {
         line_y_offsets: vec![0.0],
         line_char_ranges: vec![CharOffset::from(0)..CharOffset::from(3)],
         line_widths: vec![30.0],
-        line_caret_positions: vec![(0..3)
-            .map(|index| warpui_core::text_layout::CaretPosition {
-                position_in_line: 30.0 - index as f32 * 10.0,
-                trailing_position_in_line: 20.0 - index as f32 * 10.0,
-                start_offset: index,
-                last_offset: index,
-            })
-            .collect()],
+        line_caret_positions: vec![
+            (0..3)
+                .map(|index| warpui_core::text_layout::CaretPosition {
+                    position_in_line: 30.0 - index as f32 * 10.0,
+                    trailing_position_in_line: 20.0 - index as f32 * 10.0,
+                    start_offset: index,
+                    last_offset: index,
+                })
+                .collect(),
+        ],
     }
 }
 

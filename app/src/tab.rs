@@ -373,6 +373,8 @@ pub struct TabData {
     pub pinned: bool,
     /// Last activity seen per terminal view whose title carries an agent's status mark.
     pub(crate) agent_activity: HashMap<EntityId, AgentActivity>,
+    /// True for a tab opened before all others until an agent in it first works.
+    pub(crate) awaits_first_task: bool,
 }
 
 const TAB_COLOR_ICON_PATH: &str = "bundled/svg/ellipse.svg";
@@ -394,6 +396,7 @@ impl TabData {
             in_multi_selection: false,
             pinned: false,
             agent_activity: HashMap::new(),
+            awaits_first_task: false,
         }
     }
 

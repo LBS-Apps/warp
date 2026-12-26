@@ -1,10 +1,14 @@
-use warpui::{App, ViewHandle};
+use settings::Setting;
+use warp_errors::report_if_error;
+use warpui::{App, SingletonEntity, ViewHandle};
 
 use crate::launch_configs::launch_config::{LaunchConfig, make_mock_single_window_launch_config};
 use crate::root_view::open_launch_config_in_unused_window;
+use crate::settings::{AISettings, DefaultSessionMode};
 use crate::terminal::TerminalView;
 use crate::terminal::model::ansi::{BootstrappedValue, Handler, InitShellValue};
 use crate::workspace::Workspace;
+use crate::workspace::tab_settings::{NewTabPlacement, TabSettings};
 use crate::workspace::view::tests::{initialize_app, mock_workspace};
 
 fn terminal(workspace: &ViewHandle<Workspace>, app: &App) -> ViewHandle<TerminalView> {
@@ -63,6 +67,34 @@ fn a_launch_config_takes_over_the_empty_window() {
         workspace.read(&app, |workspace, _| {
             assert_eq!(workspace.active_tab_index(), 0);
         });
+    });
+}
+
+/// New tabs that start a program and open on top must not change the window the app starts with.
+#[test]
+fn a_default_tab_config_leaves_the_first_window_unused() {
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        app.update(|ctx| {
+            AISettings::handle(ctx).update(ctx, |settings, ctx| {
+                report_if_error!(
+                    settings
+                        .default_session_mode_internal
+                        .set_value(DefaultSessionMode::TabConfig, ctx)
+                );
+            });
+            TabSettings::handle(ctx).update(ctx, |settings, ctx| {
+                report_if_error!(
+                    settings
+                        .new_tab_placement
+                        .set_value(NewTabPlacement::BeforeAllTabs, ctx)
+                );
+            });
+        });
+        let workspace = started_window(&mut app);
+
+        assert!(open(&mut app, &make_mock_single_window_launch_config()));
+        assert_eq!(titles(&workspace, &app), ["First Tab", "Second Tab"]);
     });
 }
 

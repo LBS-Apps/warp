@@ -3188,6 +3188,7 @@ impl FeaturesPageView {
             let values = vec![
                 NewTabPlacement::AfterCurrentTab,
                 NewTabPlacement::AfterAllTabs,
+                NewTabPlacement::BeforeAllTabs,
             ];
             let current_value = TabSettings::as_ref(ctx).new_tab_placement;
 
@@ -3671,6 +3672,7 @@ impl FeaturesPageView {
         match val {
             NewTabPlacement::AfterAllTabs => "After all tabs",
             NewTabPlacement::AfterCurrentTab => "After current tab",
+            NewTabPlacement::BeforeAllTabs => "Before all tabs",
         }
     }
 

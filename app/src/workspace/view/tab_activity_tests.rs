@@ -15,7 +15,7 @@ use crate::tab::tab_position_id;
 use crate::terminal::model::ansi::Handler;
 use crate::workspace::Workspace;
 use crate::workspace::tab_group::TabGroupId;
-use crate::workspace::tab_settings::TabSettings;
+use crate::workspace::tab_settings::{NewTabPlacement, TabSettings};
 use crate::workspace::view::OpenDialogSource;
 use crate::workspace::view::tests::{initialize_app, mock_workspace};
 
@@ -189,6 +189,77 @@ fn a_working_tab_never_sinks_below_quiet_ones() {
         assert_eq!(order(&workspace, &app), [a, d, c, b]);
         set_title(&workspace, &mut app, b, WORKING);
         assert_eq!(order(&workspace, &app), [b, d, a, c]);
+    });
+}
+
+/// Opens a tab above all others, and returns its id.
+fn open_first(workspace: &ViewHandle<Workspace>, app: &mut App) -> EntityId {
+    app.update(|ctx| {
+        TabSettings::handle(ctx).update(ctx, |settings, ctx| {
+            report_if_error!(
+                settings
+                    .new_tab_placement
+                    .set_value(NewTabPlacement::BeforeAllTabs, ctx)
+            );
+        });
+    });
+    workspace.update(app, |workspace, ctx| workspace.add_terminal_tab(false, ctx));
+    order(workspace, app)[0]
+}
+
+#[test]
+fn a_new_first_tab_stays_first_until_its_first_task() {
+    let _vertical_tabs_guard = FeatureFlag::VerticalTabs.override_enabled(true);
+
+    App::test((), |mut app| async move {
+        let (workspace, ids) = workspace_with_tabs(&mut app, 2);
+        let (a, b) = (ids[0], ids[1]);
+        set_title(&workspace, &mut app, a, WORKING);
+        let new = open_first(&workspace, &mut app);
+        assert_eq!(order(&workspace, &app), [new, a, b]);
+
+        set_title(&workspace, &mut app, b, WORKING);
+        assert_eq!(
+            order(&workspace, &app),
+            [new, b, a],
+            "its shell is starting"
+        );
+        set_title(&workspace, &mut app, new, STOPPED);
+        set_title(&workspace, &mut app, a, STOPPED);
+        assert_eq!(order(&workspace, &app), [new, b, a], "its agent is idle");
+
+        workspace.update(&mut app, |workspace, ctx| workspace.activate_tab(2, ctx));
+        set_title(&workspace, &mut app, a, WORKING);
+        assert_eq!(
+            order(&workspace, &app),
+            [new, a, b],
+            "looking at another tab"
+        );
+
+        set_title(&workspace, &mut app, new, WORKING);
+        set_title(&workspace, &mut app, new, STOPPED);
+        assert_eq!(
+            order(&workspace, &app),
+            [a, b, new],
+            "one tab like any other"
+        );
+    });
+}
+
+#[test]
+fn a_plain_terminal_opened_first_gives_way_once_left() {
+    let _vertical_tabs_guard = FeatureFlag::VerticalTabs.override_enabled(true);
+
+    App::test((), |mut app| async move {
+        let (workspace, ids) = workspace_with_tabs(&mut app, 2);
+        let (a, b) = (ids[0], ids[1]);
+        let new = open_first(&workspace, &mut app);
+
+        set_title(&workspace, &mut app, b, WORKING);
+        assert_eq!(order(&workspace, &app), [new, b, a]);
+        workspace.update(&mut app, |workspace, ctx| workspace.activate_tab(1, ctx));
+        set_title(&workspace, &mut app, b, STOPPED);
+        assert_eq!(order(&workspace, &app), [b, new, a]);
     });
 }
 

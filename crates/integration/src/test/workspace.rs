@@ -10,6 +10,7 @@ use warp::cmd_or_ctrl_shift;
 use warp::features::FeatureFlag;
 use warp::integration_testing::clipboard::assert_clipboard_contains_string;
 use warp::integration_testing::command_palette::assert_command_palette_is_closed;
+use warp::integration_testing::launch_configs::tab_configs_dir;
 use warp::integration_testing::pane_group::assert_focused_pane_index;
 use warp::integration_testing::step::new_step_with_default_assertions;
 use warp::integration_testing::terminal::util::{
@@ -19,8 +20,8 @@ use warp::integration_testing::terminal::{
     assert_active_session_local_path, assert_command_executed_for_single_terminal_in_tab,
     assert_focused_editor_in_tab, assert_input_editor_contents,
     assert_long_running_block_executing_for_single_terminal_in_tab, execute_command,
-    execute_command_for_single_terminal_in_tab, wait_until_bootstrapped_pane,
-    wait_until_bootstrapped_single_pane_for_tab,
+    execute_command_for_single_terminal_in_tab, validate_block_output,
+    wait_until_bootstrapped_pane, wait_until_bootstrapped_single_pane_for_tab,
 };
 use warp::integration_testing::view_getters::{
     command_palette_view, terminal_view, workspace_view,
@@ -32,10 +33,11 @@ use warp::integration_testing::workspace::{
     assert_focused_tab_index, assert_tab_count, press_native_modal_button,
 };
 use warp::search::command_palette::mixer::CommandPaletteItemAction;
-use warp::settings::PaneSettings;
+use warp::settings::ai::DefaultSessionMode;
+use warp::settings::{AISettings, PaneSettings};
 use warp::terminal::shell::ShellType;
 use warp::themes::theme::AnsiColorIdentifier;
-use warp::workspace::tab_settings::{TabSettings, VerticalTabsDisplayGranularity};
+use warp::workspace::tab_settings::{NewTabPlacement, TabSettings, VerticalTabsDisplayGranularity};
 use warp::workspace::{NEW_TAB_BUTTON_POSITION_ID, WorkspaceAction};
 use warpui_core::event::{Event, ModifiersState};
 use warpui_core::integration::{AssertionCallback, AssertionOutcome, StepDataMap, TestStep};
@@ -1504,4 +1506,99 @@ pub fn test_single_tab_handoff_continues_drag() -> Builder {
                 .add_assertion(assert_focused_editor_in_tab(0)),
         )
         .with_step(focus_saved_window(TARGET_WINDOW_KEY).add_assertion(assert_tab_count(1)))
+}
+
+/// Two quick clicks between the search field and the list start the default tab config above every
+/// other tab.
+pub fn test_double_click_above_vertical_tabs_starts_default_tab_config_first() -> Builder {
+    fn double_click_above_first_tab() -> TestStep {
+        new_step_with_default_assertions("Double-click above the first tab").with_action(
+            |app, window_id, _| {
+                let first_tab = tab_bounds(app, window_id, 0);
+                let position = vec2f(first_tab.center().x(), first_tab.min_y() - 2.);
+                for click_count in [1, 2] {
+                    dispatch_mouse_event(
+                        app,
+                        window_id,
+                        Event::LeftMouseDown {
+                            position,
+                            modifiers: ModifiersState::default(),
+                            click_count,
+                            is_first_mouse: false,
+                        },
+                    );
+                    dispatch_mouse_event(
+                        app,
+                        window_id,
+                        Event::LeftMouseUp {
+                            position,
+                            modifiers: ModifiersState::default(),
+                        },
+                    );
+                }
+            },
+        )
+    }
+
+    FeatureFlag::TabConfigs.set_enabled(true);
+    let tab_config = || tab_configs_dir().join("agent.toml");
+
+    new_builder()
+        .with_setup(move |_utils| {
+            fs::create_dir_all(tab_configs_dir()).expect("tab configs dir should be created");
+            fs::write(
+                tab_config(),
+                "name = \"Agent\"\n\n[[panes]]\nid = \"main\"\ntype = \"terminal\"\ncommands = [\"echo agent started\"]\n",
+            )
+            .expect("tab config should be written");
+        })
+        .with_step(wait_until_bootstrapped_single_pane_for_tab(0))
+        .with_step(enable_vertical_tabs(VerticalTabsDisplayGranularity::Tabs))
+        .with_step(
+            new_step_with_default_assertions("Start new tabs from the tab config, on top")
+                .with_action(move |app, _, _| {
+                    TabSettings::handle(app).update(app, |settings, ctx| {
+                        settings
+                            .new_tab_placement
+                            .set_value(NewTabPlacement::BeforeAllTabs, ctx)
+                            .expect("new tab placement should update");
+                    });
+                    AISettings::handle(app).update(app, |settings, ctx| {
+                        settings
+                            .default_session_mode_internal
+                            .set_value(DefaultSessionMode::TabConfig, ctx)
+                            .expect("default session mode should update");
+                        settings
+                            .default_tab_config_path
+                            .set_value(tab_config().to_string_lossy().into_owned(), ctx)
+                            .expect("default tab config should update");
+                    });
+                }),
+        )
+        .with_step(
+            double_click_above_first_tab()
+                .add_assertion(assert_tab_count(2))
+                .add_assertion(assert_focused_tab_index(0)),
+        )
+        .with_step(
+            new_step_with_default_assertions("The tab config ran in the new tab")
+                .set_timeout(Duration::from_secs(15))
+                .add_named_assertion("its command printed", |app, window_id| {
+                    validate_block_output("agent started", 0, 0, window_id, app)
+                }),
+        )
+        .with_step(
+            new_step_with_default_assertions("Go to the last tab").with_action(
+                |app, window_id, _| {
+                    workspace_view(app, window_id).update(app, |workspace, ctx| {
+                        workspace.handle_action(&WorkspaceAction::ActivateTab(1), ctx);
+                    });
+                },
+            ),
+        )
+        .with_step(
+            double_click_above_first_tab()
+                .add_assertion(assert_tab_count(3))
+                .add_assertion(assert_focused_tab_index(0)),
+        )
 }

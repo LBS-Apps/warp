@@ -230,6 +230,7 @@ integration_tests! {
     test_active_session_follows_focus,
     test_tab_context_menu_copies_metadata,
     test_vertical_tab_context_menu_copies_metadata,
+    test_double_click_above_vertical_tabs_starts_default_tab_config_first,
     test_vertical_pane_context_menu_copies_metadata,
 
     test_focus_panes_on_hover,

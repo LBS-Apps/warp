@@ -4022,10 +4022,16 @@ impl Workspace {
             .iter()
             .enumerate()
             .for_each(|(tab_index, tab_template)| {
-                self.add_tab_with_pane_layout(
+                let placement = if tab_index == 0 {
+                    TabSettings::as_ref(ctx).new_tab_placement
+                } else {
+                    Self::placement_after_first_of_set(ctx)
+                };
+                self.add_tab_with_placement(
                     PanesLayout::Template(tab_template.layout_with_tab_commands()),
                     Arc::new(HashMap::new()),
                     tab_template.title.clone(),
+                    placement,
                     ctx,
                 );
                 let index = self.active_tab_index;
@@ -4136,10 +4142,11 @@ impl Workspace {
                     .enumerate()
                     .for_each(|(tab_index, saved_tab)| {
                         let custom_title = saved_tab.custom_title.clone();
-                        self.add_tab_with_pane_layout(
+                        self.add_tab_with_placement(
                             PanesLayout::Snapshot(Box::new(saved_tab.root.clone())),
                             block_lists.clone(),
                             custom_title,
+                            Self::placement_after_first_of_set(ctx),
                             ctx,
                         );
                         self.tabs[tab_index].default_directory_color =
@@ -13118,7 +13125,24 @@ impl Workspace {
     /// - `AfterAllTabs` lands at the very end of the bar, outside any group, so
     ///   there is always a way to open a top-level tab even when every tab is
     ///   grouped.
+    /// - `BeforeAllTabs` lands first, outside any group, right below pinned tabs.
     fn new_tab_index_and_group(&self, ctx: &AppContext) -> (usize, Option<TabGroupId>) {
+        self.tab_index_and_group_for_placement(TabSettings::as_ref(ctx).new_tab_placement)
+    }
+
+    /// Where the later tabs of a set that opens together go, such as a restored window. Placing each
+    /// one before all others would reverse the set.
+    fn placement_after_first_of_set(ctx: &AppContext) -> NewTabPlacement {
+        match TabSettings::as_ref(ctx).new_tab_placement {
+            NewTabPlacement::BeforeAllTabs => NewTabPlacement::AfterCurrentTab,
+            placement => placement,
+        }
+    }
+
+    fn tab_index_and_group_for_placement(
+        &self,
+        placement: NewTabPlacement,
+    ) -> (usize, Option<TabGroupId>) {
         let active_group_id = if FeatureFlag::GroupedTabs.is_enabled() {
             self.tabs
                 .get(self.active_tab_index)
@@ -13127,9 +13151,10 @@ impl Workspace {
             None
         };
 
-        match TabSettings::as_ref(ctx).new_tab_placement {
+        match placement {
             // End of the bar, outside any group.
             NewTabPlacement::AfterAllTabs => (self.tab_count(), None),
+            NewTabPlacement::BeforeAllTabs => (self.pinned_boundary_index(&self.tabs), None),
             NewTabPlacement::AfterCurrentTab => {
                 let insert_idx = self.active_tab_index + 1;
                 // A standalone (ungrouped) new tab must not land inside the
@@ -13150,6 +13175,21 @@ impl Workspace {
         panes_layout: PanesLayout,
         block_lists: Arc<HashMap<PaneUuid, Vec<SerializedBlockListItem>>>,
         custom_tab_title: Option<String>,
+        ctx: &mut ViewContext<Self>,
+    ) {
+        let placement = TabSettings::as_ref(ctx).new_tab_placement;
+        self.add_tab_with_placement(panes_layout, block_lists, custom_tab_title, placement, ctx);
+        if placement == NewTabPlacement::BeforeAllTabs {
+            self.tabs[self.active_tab_index].awaits_first_task = true;
+        }
+    }
+
+    fn add_tab_with_placement(
+        &mut self,
+        panes_layout: PanesLayout,
+        block_lists: Arc<HashMap<PaneUuid, Vec<SerializedBlockListItem>>>,
+        custom_tab_title: Option<String>,
+        placement: NewTabPlacement,
         ctx: &mut ViewContext<Self>,
     ) {
         // Remember whether the left panel was open on the current active pane group
@@ -13191,11 +13231,11 @@ impl Workspace {
         // Compute where the new tab goes and whether it inherits a group, then
         // insert it. An empty workspace has no active tab to key off of, so it
         // takes index 0 with no group; otherwise position and group membership
-        // follow the `NewTabPlacement` setting.
+        // follow the placement.
         let (insert_idx, inherited_group_id) = if self.tab_count() == 0 {
             (0, None)
         } else {
-            self.new_tab_index_and_group(ctx)
+            self.tab_index_and_group_for_placement(placement)
         };
         self.tabs.insert(insert_idx, TabData::new(new_pane_group));
         self.tab_mru_order

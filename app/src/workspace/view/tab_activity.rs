@@ -1,6 +1,7 @@
 //! Keeps the vertical tab list in order of agent activity: the tabs with a working
 //! agent come first, the latest to start on top. A tab whose agent stops, to report
-//! back or to ask something, goes right below them.
+//! back or to ask something, goes right below them. Only a tab opened before all others
+//! stays above them, until it gets its first task.
 
 use std::time::Duration;
 
@@ -39,6 +40,11 @@ impl TabData {
         self.agent_activity
             .values()
             .any(|activity| *activity == AgentActivity::Working)
+    }
+
+    /// A plain terminal gives the place up once the user moves on to another tab.
+    fn keeps_first_place(&self, is_active: bool) -> bool {
+        self.awaits_first_task && (is_active || !self.agent_activity.is_empty())
     }
 }
 
@@ -96,6 +102,9 @@ impl Workspace {
                 None => activity == AgentActivity::Working,
             };
         }
+        if tab.has_working_agent() {
+            tab.awaits_first_task = false;
+        }
         has_changed
     }
 
@@ -143,7 +152,7 @@ impl Workspace {
     }
 
     /// Puts the tab in its place: first if its agent works, else right below the tabs
-    /// that do. The other working tabs move above every quiet one too, so an agent that
+    /// that do, with tabs that await their first task above both. The other working tabs move above every quiet one too, so an agent that
     /// works for an hour does not sink below those that came and went meanwhile.
     ///
     /// A grouped tab is ordered inside its group. Pinned tabs stay where they are.
@@ -164,15 +173,17 @@ impl Workspace {
             .and_then(|group_id| group_member_index_range(&self.tabs, group_id))
             .unwrap_or_else(|| (self.pinned_boundary_index(&self.tabs), self.tabs.len() - 1));
 
+        let active_id = self.tabs[self.active_tab_index].pane_group.id();
         let rank = |tab: &TabData| match (tab.has_working_agent(), tab.pane_group.id()) {
-            (true, id) if id == pane_group_id => 0,
-            (true, _) => 1,
-            (false, id) if id == pane_group_id => 2,
-            (false, _) => 3,
+            (_, id) if tab.keeps_first_place(id == active_id) => 0,
+            (true, id) if id == pane_group_id => 1,
+            (true, _) => 2,
+            (false, id) if id == pane_group_id => 3,
+            (false, _) => 4,
         };
         let mut slot = first;
         let mut has_moved = false;
-        for wanted in 0..=2 {
+        for wanted in 0..=3 {
             for index in slot..=last {
                 let tab = &self.tabs[index];
                 if tab.group_id != group_id || rank(tab) != wanted {
@@ -185,7 +196,7 @@ impl Workspace {
                 slot += 1;
             }
         }
-        if has_moved && self.tabs[self.active_tab_index].pane_group.id() == pane_group_id {
+        if has_moved && active_id == pane_group_id {
             self.vertical_tabs_panel
                 .scroll_to_tab(self.active_tab_index);
         }

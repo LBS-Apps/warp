@@ -48,6 +48,7 @@ use crate::cloud_object::model::view::CloudViewModel;
 use crate::context_chips::prompt::Prompt;
 use crate::editor::Event;
 use crate::gpu_state::GPUState;
+use crate::launch_configs::launch_config::make_mock_single_window_launch_config;
 use crate::menu::MenuAction;
 use crate::network::NetworkStatus;
 use crate::notebooks::editor::keys::NotebookKeybindings;
@@ -5056,6 +5057,77 @@ fn test_new_tab_with_after_all_tabs_setting_lands_top_level_at_end() {
                 .map(|(idx, _)| idx)
                 .collect();
             assert_eq!(group_members, vec![0, 1]);
+        });
+    });
+}
+
+fn place_new_tabs_before_all_others(app: &mut App) {
+    app.update(|ctx| {
+        TabSettings::handle(ctx).update(ctx, |settings, ctx| {
+            report_if_error!(
+                settings
+                    .new_tab_placement
+                    .set_value(NewTabPlacement::BeforeAllTabs, ctx)
+            );
+        });
+    });
+}
+
+#[test]
+fn test_new_tab_with_before_all_tabs_setting_lands_top_level_below_pinned_tabs() {
+    let _grouped_tabs_guard = FeatureFlag::GroupedTabs.override_enabled(true);
+    let _pinned_tabs_guard = FeatureFlag::PinnedTabs.override_enabled(true);
+
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        place_new_tabs_before_all_others(&mut app);
+
+        let workspace = mock_workspace(&mut app);
+        workspace.update(&mut app, |workspace, ctx| {
+            workspace.add_terminal_tab(false, ctx);
+            workspace.add_terminal_tab(false, ctx);
+            assert_eq!(workspace.active_tab_index(), 0);
+
+            // From inside a group at the bottom of the list.
+            let group = TabGroup::new();
+            let group_id = group.id;
+            workspace.tab_groups.insert(group_id, group);
+            workspace.tabs[1].group_id = Some(group_id);
+            workspace.tabs[2].group_id = Some(group_id);
+            workspace.activate_tab(2, ctx);
+            workspace.add_terminal_tab(false, ctx);
+            assert_eq!(workspace.active_tab_index(), 0);
+            assert_eq!(workspace.tabs[0].group_id, None);
+
+            workspace.pin_tab(0, ctx);
+            workspace.activate_tab(3, ctx);
+            workspace.add_terminal_tab(false, ctx);
+            assert_eq!(workspace.active_tab_index(), 1);
+        });
+    });
+}
+
+#[test]
+fn test_launch_config_keeps_its_order_with_before_all_tabs_setting() {
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        place_new_tabs_before_all_others(&mut app);
+
+        let workspace = mock_workspace(&mut app);
+        workspace.update(&mut app, |workspace, ctx| {
+            let existing = workspace.active_tab_pane_group().id();
+            let config = make_mock_single_window_launch_config();
+            workspace.open_launch_config_window(config.windows[0].clone(), ctx);
+
+            let titles: Vec<_> = workspace.tabs[..2]
+                .iter()
+                .map(|tab| tab.pane_group.as_ref(ctx).custom_title(ctx))
+                .collect();
+            assert_eq!(
+                titles,
+                [Some("First Tab".to_owned()), Some("Second Tab".to_owned())]
+            );
+            assert_eq!(workspace.tabs[2].pane_group.id(), existing);
         });
     });
 }

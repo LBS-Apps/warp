@@ -24,6 +24,7 @@ pub enum NewTabPlacement {
     #[default]
     AfterCurrentTab,
     AfterAllTabs,
+    BeforeAllTabs,
 }
 
 settings::macros::implement_setting_for_enum!(
