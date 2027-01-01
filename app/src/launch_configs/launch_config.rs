@@ -287,6 +287,19 @@ pub struct TabTemplate {
     /// Index into [`WindowTemplate::tab_groups`], when this tab is grouped.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub group: Option<usize>,
+    /// The place of a tab that is reopened after a restart. A new tab has none.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub place: Option<ReopenedPlace>,
+}
+
+/// How a reopened tab stood in the vertical tab list, which orders itself by agent activity.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ReopenedPlace {
+    /// Where the list had put it.
+    Kept,
+    /// Where the user had dragged it, out of that order.
+    Parked,
 }
 
 impl TabTemplate {
@@ -341,6 +354,7 @@ impl TryFrom<TabSnapshot> for TabTemplate {
             // Resolved by `From<WindowSnapshot>`, which is the only place
             // that knows the window's surviving group list.
             group: None,
+            place: None,
         })
     }
 }
@@ -385,6 +399,7 @@ pub fn make_mock_single_window_launch_config() -> LaunchConfig {
             tabs: vec![
                 TabTemplate {
                     group: None,
+                    place: None,
                     title: Some("First Tab".to_string()),
                     layout: PaneTemplateType::PaneTemplate {
                         is_focused: Some(true),
@@ -398,6 +413,7 @@ pub fn make_mock_single_window_launch_config() -> LaunchConfig {
                 },
                 TabTemplate {
                     group: None,
+                    place: None,
                     title: Some("Second Tab".to_string()),
                     layout: PaneTemplateType::PaneTemplate {
                         is_focused: Some(true),

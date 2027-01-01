@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 
-use super::{CommandTemplate, LaunchConfig, PaneMode, PaneTemplateType, TabTemplate};
+use super::{
+    CommandTemplate, LaunchConfig, PaneMode, PaneTemplateType, ReopenedPlace, TabTemplate,
+};
 use crate::app_state::{
     AppState, BranchSnapshot, LeafContents, LeafSnapshot, NotebookPaneSnapshot, PaneFlex,
     PaneNodeSnapshot, SplitDirection, TabGroupSnapshot, TabSnapshot, TerminalPaneSnapshot,
@@ -689,7 +691,23 @@ fn tab_in_group(group: Option<usize>) -> TabTemplate {
         commands: vec![],
         color: None,
         group,
+        place: None,
     }
+}
+
+#[test]
+fn test_reopened_place_is_read_and_left_out_when_absent() {
+    let place = |yaml: &str| {
+        serde_yaml::from_str::<TabTemplate>(&format!("layout:\n  cwd: /tmp\n{yaml}"))
+            .expect("deserializes")
+            .place
+    };
+    assert_eq!(place(""), None);
+    assert_eq!(place("place: kept"), Some(ReopenedPlace::Kept));
+    assert_eq!(place("place: parked"), Some(ReopenedPlace::Parked));
+
+    let yaml = serde_yaml::to_string(&tab_in_group(None)).expect("serializes");
+    assert!(!yaml.contains("place"), "got:\n{yaml}");
 }
 
 #[test]

@@ -378,6 +378,9 @@ pub struct TabData {
     /// True for a tab that the user dragged down while its agent waited for them, until they
     /// are back in it with an agent at work.
     pub(crate) is_parked: bool,
+    /// True for a tab reopened after a restart until an agent in it first works. Until then
+    /// it keeps the place it had.
+    pub(crate) is_reopened: bool,
 }
 
 const TAB_COLOR_ICON_PATH: &str = "bundled/svg/ellipse.svg";
@@ -401,6 +404,7 @@ impl TabData {
             agent_activity: HashMap::new(),
             awaits_first_task: false,
             is_parked: false,
+            is_reopened: false,
         }
     }
 

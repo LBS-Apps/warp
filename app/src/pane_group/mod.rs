@@ -2272,6 +2272,12 @@ impl PaneGroup {
             .map(|pane| pane.id())
     }
 
+    /// The ids of the terminals, as their programs find them in `WARP_TERMINAL_SESSION_UUID`.
+    pub(crate) fn terminal_session_ids(&self) -> impl Iterator<Item = String> + '_ {
+        self.panes_of::<TerminalPane>()
+            .map(|pane| hex::encode(pane.session_uuid()))
+    }
+
     /// Iterate over the code editors in this pane group.
     pub fn code_panes<'a>(
         &'a self,

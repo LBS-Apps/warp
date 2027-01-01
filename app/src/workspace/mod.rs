@@ -19,6 +19,7 @@ mod registry;
 pub mod rewind_confirmation_dialog;
 pub mod sync_inputs;
 pub mod tab_group;
+mod tab_order_file;
 pub mod tab_settings;
 mod toast_stack;
 pub mod util;

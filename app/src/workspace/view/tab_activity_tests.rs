@@ -11,6 +11,9 @@ use warpui::presenter::Presenter;
 use warpui::{App, EntityId, Event, SingletonEntity, ViewHandle, WindowId, WindowInvalidation};
 
 use super::{AgentActivity, AgentWait, POINTER_REST_DELAY, with_working_mark};
+use crate::launch_configs::launch_config::{
+    ReopenedPlace, TabTemplate, make_mock_single_window_launch_config,
+};
 use crate::tab::tab_position_id;
 use crate::terminal::TerminalView;
 use crate::terminal::model::ansi::Handler;
@@ -457,6 +460,110 @@ fn a_waiting_tab_dragged_back_up_is_in_order_again() {
         drag_row(&workspace, &mut app, &presenter, 3, 0);
         set_title(&workspace, &mut app, c, WORKING);
         assert_eq!(order(&workspace, &app), [b, a, c, d]);
+    });
+}
+
+/// Opens a launch config with one tab per place, as after a restart. Returns the tabs' ids.
+fn reopen(
+    workspace: &ViewHandle<Workspace>,
+    app: &mut App,
+    places: &[Option<ReopenedPlace>],
+) -> Vec<EntityId> {
+    let mut window = make_mock_single_window_launch_config().windows.remove(0);
+    let tab = window.tabs.remove(0);
+    window.tabs = places
+        .iter()
+        .map(|place| TabTemplate {
+            place: *place,
+            ..tab.clone()
+        })
+        .collect();
+    workspace.update(app, |workspace, ctx| {
+        workspace.replace_unused_tab_with_launch_config_window(window, ctx);
+    });
+    order(workspace, app)
+}
+
+#[test]
+fn reopened_tabs_keep_their_order_while_their_agents_start() {
+    let _vertical_tabs_guard = FeatureFlag::VerticalTabs.override_enabled(true);
+
+    App::test((), |mut app| async move {
+        let (workspace, _) = workspace_with_tabs(&mut app, 1);
+        let kept = Some(ReopenedPlace::Kept);
+        let parked = Some(ReopenedPlace::Parked);
+        let ids = reopen(&workspace, &mut app, &[kept, kept, kept, kept, parked]);
+        let (a, b, c, d, e) = (ids[0], ids[1], ids[2], ids[3], ids[4]);
+        workspace.read(&app, |workspace, _| {
+            assert_eq!(workspace.active_tab_index(), 0);
+        });
+
+        // They come up in any order: a and b wait, c goes on working, d is quiet, and e waits
+        // where the user had dragged it.
+        for id in [e, b, d, a, c] {
+            set_title(&workspace, &mut app, id, STOPPED);
+        }
+        for id in [e, b, a] {
+            set_waits(&workspace, &mut app, id, true);
+            assert_eq!(order(&workspace, &app), [a, b, c, d, e]);
+        }
+        set_title(&workspace, &mut app, c, WORKING);
+        assert_eq!(order(&workspace, &app), [a, b, c, d, e]);
+
+        // From here on c is like any other tab, and the rest stay in order around it.
+        set_title(&workspace, &mut app, c, STOPPED);
+        set_waits(&workspace, &mut app, c, true);
+        assert_eq!(order(&workspace, &app), [c, a, b, d, e]);
+
+        // A first task from the user raises a reopened tab as well.
+        workspace.update(&mut app, |workspace, ctx| {
+            workspace.activate_tab_internal(3, ctx);
+        });
+        set_title(&workspace, &mut app, d, WORKING);
+        set_title(&workspace, &mut app, d, STOPPED);
+        set_waits(&workspace, &mut app, d, true);
+        assert_eq!(order(&workspace, &app), [d, c, a, b, e]);
+    });
+}
+
+#[test]
+fn the_recorded_places_follow_the_list() {
+    let _vertical_tabs_guard = FeatureFlag::VerticalTabs.override_enabled(true);
+
+    App::test((), |mut app| async move {
+        let (workspace, ids) = workspace_with_tabs(&mut app, 3);
+        workspace.update(&mut app, |workspace, _| {
+            workspace.vertical_tabs_panel_open = true;
+        });
+        let window_id = workspace.read(&app, |workspace, _| workspace.window_id);
+        let presenter = Rc::new(RefCell::new(Presenter::new(window_id)));
+        let places = |app: &App| workspace.read(app, |workspace, ctx| workspace.tab_places(ctx));
+        let terminals = |app: &App| {
+            places(app)
+                .into_iter()
+                .map(|place| place.terminals)
+                .collect::<Vec<_>>()
+        };
+        let before = terminals(&app);
+        assert!(
+            before
+                .iter()
+                .all(|ids| ids.len() == 1 && ids[0].len() == 32)
+        );
+
+        set_title(&workspace, &mut app, ids[0], STOPPED);
+        set_waits(&workspace, &mut app, ids[0], true);
+        drag_row(&workspace, &mut app, &presenter, 0, 2);
+
+        assert_eq!(
+            terminals(&app),
+            [before[1].clone(), before[2].clone(), before[0].clone()]
+        );
+        let parked = places(&app)
+            .iter()
+            .map(|place| place.parked)
+            .collect::<Vec<_>>();
+        assert_eq!(parked, [false, false, true]);
     });
 }
 

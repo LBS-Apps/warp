@@ -173,6 +173,7 @@ pub fn test_launch_config_single_child_branch() -> Builder {
                 active_tab_index: Some(0),
                 tabs: vec![TabTemplate {
                     group: None,
+                    place: None,
                     title: Some("First tab".to_owned()),
                     layout: PaneTemplateType::PaneBranchTemplate {
                         split_direction: SplitDirection::Horizontal,
@@ -337,6 +338,7 @@ pub fn test_with_launch_config_with_active_tab_index() -> Builder {
                 tabs: vec![
                     TabTemplate {
                         group: None,
+                        place: None,
                         title: None,
                         layout: PaneTemplateType::PaneBranchTemplate {
                             split_direction: SplitDirection::Horizontal,
@@ -398,6 +400,7 @@ pub fn test_with_launch_config_with_active_pane() -> Builder {
                 active_tab_index: Some(0),
                 tabs: vec![TabTemplate {
                     group: None,
+                    place: None,
                     title: None,
                     layout: PaneTemplateType::PaneBranchTemplate {
                         split_direction: SplitDirection::Horizontal,
@@ -479,6 +482,7 @@ pub fn test_with_launch_config_with_no_active_pane() -> Builder {
                 active_tab_index: Some(0),
                 tabs: vec![TabTemplate {
                     group: None,
+                    place: None,
                     title: None,
                     layout: PaneTemplateType::PaneBranchTemplate {
                         split_direction: SplitDirection::Horizontal,
@@ -570,6 +574,7 @@ pub fn test_launch_config_restores_tab_groups() -> Builder {
     fn tab(title: &str, group: Option<usize>) -> TabTemplate {
         TabTemplate {
             group,
+            place: None,
             title: Some(title.to_owned()),
             layout: PaneTemplateType::PaneTemplate {
                 is_focused: Some(true),
@@ -678,6 +683,7 @@ pub fn test_launch_config_restores_tab_groups_into_active_window() -> Builder {
     fn tab(title: &str, group: Option<usize>) -> TabTemplate {
         TabTemplate {
             group,
+            place: None,
             title: Some(title.to_owned()),
             layout: PaneTemplateType::PaneTemplate {
                 is_focused: Some(true),
@@ -803,6 +809,7 @@ pub fn test_launch_config_restores_pinned_tab_group_into_pinned_prefix() -> Buil
     fn tab(title: &str, group: Option<usize>) -> TabTemplate {
         TabTemplate {
             group,
+            place: None,
             title: Some(title.to_owned()),
             layout: PaneTemplateType::PaneTemplate {
                 is_focused: Some(true),
@@ -933,6 +940,7 @@ pub fn test_launch_config_restore_keeps_existing_group_contiguous() -> Builder {
     fn tab(title: &str, group: Option<usize>) -> TabTemplate {
         TabTemplate {
             group,
+            place: None,
             title: Some(title.to_owned()),
             layout: PaneTemplateType::PaneTemplate {
                 is_focused: Some(true),

@@ -3,7 +3,8 @@
 //! whose agent simply finished goes right below them. Only a tab opened before all others
 //! stays above them, until it gets its first task. A waiting tab that the user drags down
 //! stays down until they are back in it and its agent works. Work that it starts by itself,
-//! with the question still open, does not bring it up.
+//! with the question still open, does not bring it up. Tabs that are reopened after a restart
+//! come back in the order they had, and keep it while their agents start.
 
 use std::time::Duration;
 
@@ -18,7 +19,24 @@ use crate::tab::{TabData, uses_vertical_tabs};
 use crate::terminal::TerminalView;
 use crate::workspace::cross_window_tab_drag::CrossWindowTabDrag;
 use crate::workspace::tab_group::TabGroupId;
+use crate::workspace::tab_order_file::TabPlace;
 use crate::workspace::tab_settings::TabSettings;
+
+impl Workspace {
+    /// The tabs from top to bottom, as another program needs them to reopen them in this order.
+    pub(crate) fn tab_places(&self, ctx: &AppContext) -> Vec<TabPlace> {
+        if self.is_tab_drag_preview {
+            return Vec::new();
+        }
+        self.tabs
+            .iter()
+            .map(|tab| TabPlace {
+                terminals: tab.pane_group.as_ref(ctx).terminal_session_ids().collect(),
+                parked: tab.is_parked,
+            })
+            .collect()
+    }
+}
 
 /// How long the pointer has to rest on one row before the list may reorder under it.
 const POINTER_REST_DELAY: Duration = Duration::from_secs(1);
@@ -159,6 +177,13 @@ impl Workspace {
         }
         if tab.has_agent(AgentActivity::Working) || tab.has_agent(AgentActivity::Waiting) {
             tab.awaits_first_task = false;
+        }
+        if tab.is_reopened {
+            // Its agent says again what it said before the restart, and may go on by itself with
+            // what it was doing. Only an answer from the user is news.
+            let is_working = tab.has_agent(AgentActivity::Working);
+            tab.is_reopened = !is_working;
+            has_changed &= is_working && is_active;
         }
         has_changed
     }

@@ -288,7 +288,7 @@ use crate::editor::{
 use crate::env_vars::CloudEnvVarCollection;
 use crate::env_vars::manager::{EnvVarCollectionManager, EnvVarCollectionSource};
 use crate::experiments::{BlockOnboarding, Experiment};
-use crate::launch_configs::launch_config::WindowTemplate;
+use crate::launch_configs::launch_config::{ReopenedPlace, WindowTemplate};
 use crate::launch_configs::save_modal::{LaunchConfigModalEvent, LaunchConfigSaveModal};
 use crate::menu::{
     Event as MenuEvent, MENU_VERTICAL_PADDING, Menu, MenuItem, MenuItemFields, MenuSelectionSource,
@@ -4044,6 +4044,8 @@ impl Workspace {
                 // have had it inherit the active tab's group.
                 self.tabs[index].group_id = memberships[tab_index]
                     .and_then(|group_index| group_ids.get(group_index).copied().flatten());
+                self.tabs[index].is_reopened = tab_template.place.is_some();
+                self.tabs[index].is_parked = tab_template.place == Some(ReopenedPlace::Parked);
             });
 
         // A pinned group makes its members effectively pinned, and the pinned

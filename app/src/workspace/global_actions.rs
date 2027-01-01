@@ -18,6 +18,7 @@ use crate::terminal::alt_screen_reporting::AltScreenReporting;
 use crate::terminal::general_settings::GeneralSettings;
 use crate::undo_close::UndoCloseStack;
 use crate::workspace::cross_window_tab_drag::CrossWindowTabDrag;
+use crate::workspace::tab_order_file::record_tab_order;
 use crate::workspace::{Workspace, WorkspaceAction};
 use crate::{GlobalResourceHandlesProvider, auth};
 
@@ -135,10 +136,6 @@ fn save_app(_: &(), ctx: &mut AppContext) {
         return;
     }
 
-    if !*GeneralSettings::as_ref(ctx).restore_session {
-        return;
-    }
-
     // While a cross-window tab drag is active, the dragged tab's pane group
     // is in flight between source and preview windows and `get_app_state`
     // would produce a snapshot with zero windows. Persisting that snapshot
@@ -158,6 +155,12 @@ fn save_app(_: &(), ctx: &mut AppContext) {
     else {
         return;
     };
+
+    record_tab_order(ctx);
+
+    if !*GeneralSettings::as_ref(ctx).restore_session {
+        return;
+    }
 
     // Only compute the app state if we're definitely going to use it.
     let app_state = get_app_state(ctx);
