@@ -90,7 +90,9 @@ START=$(date +%s)
 # on some macOS versions ("interstitial disk image was not found") long after the
 # .app itself is built and signed. We ship the .app, so judge success by whether
 # the bundle exists rather than by the script's exit code.
-caffeinate -i ./script/bundle --selfsign --arch aarch64 -c oss $EXTRA || BUNDLE_RC=$?
+# SKIP_DMG_WINDOW: otherwise the .dmg step shows a "drag to Applications" window for about ten
+# seconds, in the middle of whatever the user is doing.
+SKIP_DMG_WINDOW=1 caffeinate -i ./script/bundle --selfsign --arch aarch64 -c oss $EXTRA || BUNDLE_RC=$?
 
 # Scope the search to the profile we just built. A bare `find target ... | head -1`
 # also matches stale bundles from OTHER profiles — a leftover
