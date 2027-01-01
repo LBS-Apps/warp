@@ -80,6 +80,7 @@ use crate::workspace::tab_settings::{
     TabSettings, VerticalTabsCompactSubtitle, VerticalTabsDisplayGranularity,
     VerticalTabsPrimaryInfo, VerticalTabsTabItemMode, VerticalTabsViewMode,
 };
+use crate::workspace::view::tab_activity::AgentActivity;
 use crate::workspace::view::vertical_tabs::telemetry::{
     VerticalTabsChipEntrypoint, VerticalTabsTelemetryEvent,
 };
@@ -136,6 +137,14 @@ const VERTICAL_TABS_SUMMARY_STATUS_ICON_SIZE: f32 = 10.;
 /// Width of the slot that holds a terminal title's status mark in front of a custom
 /// name, in ems of the title font: the widest mark plus one space.
 const STATUS_MARK_SLOT_WIDTH_EM: f32 = 1.35;
+
+/// The status mark's color while the agent waits for the user.
+const WAITING_MARK_COLOR: ColorU = ColorU {
+    r: 0xFB,
+    g: 0xBF,
+    b: 0x24,
+    a: 0xFF,
+};
 
 fn vtab_pane_row_position_id(pane_group_id: EntityId, pane_id: PaneId) -> String {
     format!("vertical_tabs:pane_row:{pane_group_id:?}:{pane_id}")
@@ -4847,8 +4856,9 @@ fn render_title_override(
                 .with_color(text_color.into())
                 .finish();
             match live_status_mark(props, app) {
-                Some(mark) => {
-                    render_title_with_status_mark(mark, title, font_size, text_color, appearance)
+                Some((mark, color)) => {
+                    let color = color.unwrap_or_else(|| text_color.into());
+                    render_title_with_status_mark(mark, color, title, font_size, appearance)
                 }
                 None => title,
             }
@@ -4875,8 +4885,9 @@ pub(super) fn leading_status_mark(terminal_title: &str) -> Option<char> {
 }
 
 /// The mark to keep in front of a name the user gave the tab or pane. The name
-/// replaces the whole terminal title, and the mark would be lost with it.
-fn live_status_mark(props: &PaneProps<'_>, app: &AppContext) -> Option<char> {
+/// replaces the whole terminal title, and the mark would be lost with it. Comes with the
+/// mark's color when that is not the title's.
+fn live_status_mark(props: &PaneProps<'_>, app: &AppContext) -> Option<(char, Option<ColorU>)> {
     // With any other "Pane title as" setting the terminal title, mark included,
     // is already on the row's second line.
     if !matches!(
@@ -4888,8 +4899,14 @@ fn live_status_mark(props: &PaneProps<'_>, app: &AppContext) -> Option<char> {
     let TypedPane::Terminal(terminal_pane) = &props.typed else {
         return None;
     };
-    let terminal_view = terminal_pane.terminal_view(app);
-    leading_status_mark(&terminal_view.as_ref(app).terminal_title_from_shell())
+    let terminal_view = terminal_pane.terminal_view(app).as_ref(app);
+    let mark = leading_status_mark(&terminal_view.terminal_title_from_shell())?;
+    Some((mark, waiting_mark_color(terminal_view)))
+}
+
+fn waiting_mark_color(terminal_view: &TerminalView) -> Option<ColorU> {
+    (AgentActivity::of_terminal(terminal_view) == Some(AgentActivity::Waiting))
+        .then_some(WAITING_MARK_COLOR)
 }
 
 /// Draws the mark in a slot of its own: a long name is clipped without losing it,
@@ -4897,9 +4914,9 @@ fn live_status_mark(props: &PaneProps<'_>, app: &AppContext) -> Option<char> {
 /// shift when one mark replaces another of a different width.
 fn render_title_with_status_mark(
     mark: char,
+    mark_color: ColorU,
     title: Box<dyn Element>,
     font_size: f32,
-    text_color: WarpThemeFill,
     appearance: &Appearance,
 ) -> Box<dyn Element> {
     Flex::row()
@@ -4911,7 +4928,7 @@ fn render_title_with_status_mark(
                     appearance.monospace_font_family(),
                     font_size,
                 )
-                .with_color(text_color.into())
+                .with_color(mark_color)
                 .finish(),
             )
             .with_width(font_size * STATUS_MARK_SLOT_WIDTH_EM)
@@ -5578,11 +5595,16 @@ fn render_terminal_primary_line(
                 TerminalPrimaryLineFont::Ui => appearance.ui_font_family(),
                 TerminalPrimaryLineFont::Monospace => appearance.monospace_font_family(),
             };
-            let title_el = Text::new_inline(text, font_family, 12.)
+            // Without a custom name the mark is the title's own first character.
+            let mark_color = leading_status_mark(&text).and(waiting_mark_color(terminal_view));
+            let mut title_el = Text::new_inline(text, font_family, 12.)
                 .with_clip(ClipConfig::ellipsis())
-                .with_color(text_color.into())
-                .finish();
-            wrap_with_error_indicator(title_el)
+                .with_color(text_color.into());
+            if let Some(color) = mark_color {
+                let highlight = Highlight::new().with_foreground_color(color);
+                title_el = title_el.with_single_highlight(highlight, vec![0]);
+            }
+            wrap_with_error_indicator(title_el.finish())
         }
     }
 }

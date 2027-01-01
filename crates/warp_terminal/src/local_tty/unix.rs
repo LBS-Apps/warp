@@ -23,7 +23,8 @@ use serde::{Deserialize, Serialize};
 use signal_hook_mio::v1_0::Signals;
 use warp_core::channel::ChannelState;
 use warp_core::cli_agent_protocol::{
-    CLI_AGENT_PROTOCOL_VERSION, WARP_CLI_AGENT_PROTOCOL_VERSION_ENV, WARP_CLIENT_VERSION_ENV,
+    CLI_AGENT_PROTOCOL_VERSION, WARP_AGENT_WAITING_ENV, WARP_CLI_AGENT_PROTOCOL_VERSION_ENV,
+    WARP_CLIENT_VERSION_ENV,
 };
 use warp_core::features::FeatureFlag;
 use warp_core::safe_error;
@@ -379,6 +380,7 @@ fn build_host_shell_command(
     // We currently don't support bootstrapping recursive SSH sessions so we will only run the SSH
     // logic if this flag is set.
     builder.env("WARP_IS_LOCAL_SHELL_SESSION", "1");
+    builder.env(WARP_AGENT_WAITING_ENV, "1");
 
     // Only advertise the protocol version when the HOA notifications feature is enabled.
     // Without it, Warp can't render structured CLI agent notifications,
@@ -889,6 +891,7 @@ fn build_docker_sandbox_command(
     );
     builder.env("SSH_SOCKET_DIR", ssh_socket_dir());
     builder.env("WARP_IS_LOCAL_SHELL_SESSION", "1");
+    builder.env(WARP_AGENT_WAITING_ENV, "1");
     if FeatureFlag::HOANotifications.is_enabled() {
         builder.env(
             WARP_CLI_AGENT_PROTOCOL_VERSION_ENV,

@@ -1,7 +1,8 @@
-use warpui::AppContext;
+use warpui::{AppContext, ViewContext};
 
 use crate::context_chips::display_chip::GitLineChanges;
 use crate::context_chips::{ContextChipKind, git_line_changes_from_chips};
+use crate::pane_group::pane::PaneConfigurationEvent;
 use crate::terminal::TerminalView;
 
 impl TerminalView {
@@ -31,6 +32,21 @@ impl TerminalView {
             .terminal_title()
             .filter(|title| !title.trim().is_empty())
             .unwrap_or(fallback_title)
+    }
+
+    pub fn agent_waits_for_user(&self) -> bool {
+        self.agent_waits_for_user
+    }
+
+    /// The tab's row and its place in the list depend on this as they do on the title.
+    pub(crate) fn set_agent_waits_for_user(&mut self, waits: bool, ctx: &mut ViewContext<Self>) {
+        if self.agent_waits_for_user == waits {
+            return;
+        }
+        self.agent_waits_for_user = waits;
+        self.pane_configuration.update(ctx, |_, ctx| {
+            ctx.emit(PaneConfigurationEvent::VerticalTabsTitleUpdated);
+        });
     }
 
     pub fn current_git_branch(&self, ctx: &AppContext) -> Option<String> {

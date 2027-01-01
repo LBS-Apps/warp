@@ -4,6 +4,14 @@ use serde_with::skip_serializing_none;
 /// Sentinel title that identifies structured CLI-agent events sent via OSC 777.
 pub const CLI_AGENT_NOTIFICATION_SENTINEL: &str = "warp://cli-agent";
 
+/// Sentinel title of the OSC 777 signal that says whether an agent waits for its user:
+/// the body is `1` when it does and `0` when it does not.
+pub const AGENT_WAITING_SENTINEL: &str = "warp://agent-waiting";
+
+/// Environment variable set to `1` in terminals that understand [`AGENT_WAITING_SENTINEL`].
+/// Anywhere else the signal would show up as a notification.
+pub const WARP_AGENT_WAITING_ENV: &str = "WARP_AGENT_WAITING";
+
 /// Schema version emitted by the current CLI-agent notification protocol.
 pub const CLI_AGENT_PROTOCOL_VERSION: u32 = 1;
 

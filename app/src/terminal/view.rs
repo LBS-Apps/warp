@@ -138,6 +138,7 @@ use vec1::vec1;
 use warp_completer::meta::Span;
 use warp_core::r#async::debounce;
 use warp_core::channel::ChannelState;
+use warp_core::cli_agent_protocol::AGENT_WAITING_SENTINEL;
 use warp_core::command::ExitCode;
 use warp_core::context_flag::ContextFlag;
 use warp_core::semantic_selection::SemanticSelection;
@@ -2899,6 +2900,9 @@ pub struct TerminalView {
     /// The title of the terminal view to show when there is no selected conversation.
     terminal_title: String,
 
+    /// What the agent in this terminal last signalled: whether it waits for the user.
+    agent_waits_for_user: bool,
+
     // If there is a selected conversation in the view before bootstrapping (from loading a conversation into a new pane),
     // we want to keep the title as the conversation title, so we should ignore the model event setting the title after bootstrapping finishes
     ignore_next_set_title_event: bool,
@@ -4509,6 +4513,7 @@ impl TerminalView {
             conversation_completed_callbacks: Default::default(),
             current_repo_path: None,
             terminal_title: Default::default(),
+            agent_waits_for_user: false,
             ignore_next_set_title_event: false,
             cli_subagent_views: Default::default(),
             cli_subagent_controller,
@@ -13726,6 +13731,11 @@ impl TerminalView {
                 // suppress the raw JSON from becoming a toast/desktop notification.
                 if title.as_deref() == Some(CLI_AGENT_NOTIFICATION_SENTINEL) {
                     self.handle_cli_agent_notification(title.as_deref(), body, ctx);
+                    return;
+                }
+
+                if title.as_deref() == Some(AGENT_WAITING_SENTINEL) {
+                    self.set_agent_waits_for_user(body.trim() == "1", ctx);
                     return;
                 }
 

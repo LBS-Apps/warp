@@ -1,6 +1,6 @@
-//! Keeps the vertical tab list in order of agent activity: the tabs with a working
-//! agent come first, the latest to start on top. A tab whose agent stops, to report
-//! back or to ask something, goes right below them. Only a tab opened before all others
+//! Keeps the vertical tab list in order of agent activity: the tabs whose agent waits for
+//! the user come first, then those with a working agent, each with the latest on top. A tab
+//! whose agent simply finished goes right below them. Only a tab opened before all others
 //! stays above them, until it gets its first task.
 
 use std::time::Duration;
@@ -12,22 +12,34 @@ use super::vertical_tabs::{any_workspace_pane_being_dragged, leading_status_mark
 use super::{Workspace, group_member_index_range};
 use crate::pane_group::PaneGroup;
 use crate::tab::{TabData, uses_vertical_tabs};
+use crate::terminal::TerminalView;
 use crate::workspace::cross_window_tab_drag::CrossWindowTabDrag;
 use crate::workspace::tab_settings::TabSettings;
 
 /// How long the pointer has to rest on one row before the list may reorder under it.
 const POINTER_REST_DELAY: Duration = Duration::from_secs(1);
 
-/// What an agent CLI last said about itself in its terminal title.
+/// What an agent CLI last said about itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AgentActivity {
     Working,
-    /// Finished, or waiting for an answer: the title does not tell them apart.
+    /// Stopped with something for the user to answer or to do.
+    Waiting,
+    /// Finished. Also an agent that waits but does not signal it: the title looks the same.
     Stopped,
 }
 
 impl AgentActivity {
-    pub(super) fn from_terminal_title(title: &str) -> Option<Self> {
+    pub(super) fn of_terminal(terminal_view: &TerminalView) -> Option<Self> {
+        let activity = Self::from_terminal_title(&terminal_view.terminal_title_from_shell())?;
+        // The signal comes a moment before the title changes, and stays until the next one.
+        if activity == Self::Stopped && terminal_view.agent_waits_for_user() {
+            return Some(Self::Waiting);
+        }
+        Some(activity)
+    }
+
+    fn from_terminal_title(title: &str) -> Option<Self> {
         match leading_status_mark(title)? {
             '\u{25CB}'..='\u{25D7}' | '\u{2800}'..='\u{28FF}' => Some(Self::Working),
             _ => Some(Self::Stopped),
@@ -36,10 +48,8 @@ impl AgentActivity {
 }
 
 impl TabData {
-    fn has_working_agent(&self) -> bool {
-        self.agent_activity
-            .values()
-            .any(|activity| *activity == AgentActivity::Working)
+    fn has_agent(&self, activity: AgentActivity) -> bool {
+        self.agent_activity.values().any(|seen| *seen == activity)
     }
 
     /// A plain terminal gives the place up once the user moves on to another tab.
@@ -75,8 +85,8 @@ impl Workspace {
         }
     }
 
-    /// Stores the current activity of every agent in the tab. Returns whether one of
-    /// them started or stopped working; an idle agent that merely appears does not count.
+    /// Stores the current activity of every agent in the tab. Returns whether one of them
+    /// changed it; an idle agent that merely appears does not count.
     pub(super) fn record_agent_activity(
         &mut self,
         pane_group: &ViewHandle<PaneGroup>,
@@ -91,18 +101,17 @@ impl Workspace {
         };
         let mut has_changed = false;
         for terminal_view in pane_group.as_ref(ctx).terminal_views(ctx) {
-            let title = terminal_view.as_ref(ctx).terminal_title_from_shell();
             let id = terminal_view.id();
-            let Some(activity) = AgentActivity::from_terminal_title(&title) else {
+            let Some(activity) = AgentActivity::of_terminal(terminal_view.as_ref(ctx)) else {
                 tab.agent_activity.remove(&id);
                 continue;
             };
             has_changed |= match tab.agent_activity.insert(id, activity) {
                 Some(previous) => previous != activity,
-                None => activity == AgentActivity::Working,
+                None => activity != AgentActivity::Stopped,
             };
         }
-        if tab.has_working_agent() {
+        if tab.has_agent(AgentActivity::Working) || tab.has_agent(AgentActivity::Waiting) {
             tab.awaits_first_task = false;
         }
         has_changed
@@ -151,9 +160,10 @@ impl Workspace {
             || any_workspace_pane_being_dragged(self, ctx)
     }
 
-    /// Puts the tab in its place: first if its agent works, else right below the tabs
-    /// that do, with tabs that await their first task above both. The other working tabs move above every quiet one too, so an agent that
-    /// works for an hour does not sink below those that came and went meanwhile.
+    /// Puts the tab first among those of its kind: waiting for the user, then working, then
+    /// quiet, with tabs that await their first task above all. The other waiting and working
+    /// tabs move above every quiet one too, so an agent that works for an hour does not sink
+    /// below those that came and went meanwhile.
     ///
     /// A grouped tab is ordered inside its group. Pinned tabs stay where they are.
     fn raise_tab(&mut self, pane_group_id: EntityId, ctx: &mut ViewContext<Self>) -> bool {
@@ -174,16 +184,24 @@ impl Workspace {
             .unwrap_or_else(|| (self.pinned_boundary_index(&self.tabs), self.tabs.len() - 1));
 
         let active_id = self.tabs[self.active_tab_index].pane_group.id();
-        let rank = |tab: &TabData| match (tab.has_working_agent(), tab.pane_group.id()) {
-            (_, id) if tab.keeps_first_place(id == active_id) => 0,
-            (true, id) if id == pane_group_id => 1,
-            (true, _) => 2,
-            (false, id) if id == pane_group_id => 3,
-            (false, _) => 4,
+        let rank = |tab: &TabData| {
+            let id = tab.pane_group.id();
+            if tab.keeps_first_place(id == active_id) {
+                return 0;
+            }
+            let is_other = u8::from(id != pane_group_id);
+            if tab.has_agent(AgentActivity::Waiting) {
+                1 + is_other
+            } else if tab.has_agent(AgentActivity::Working) {
+                3 + is_other
+            } else {
+                5 + is_other
+            }
         };
         let mut slot = first;
         let mut has_moved = false;
-        for wanted in 0..=3 {
+        // The other quiet tabs, rank 6, are left where they end up.
+        for wanted in 0..=5 {
             for index in slot..=last {
                 let tab = &self.tabs[index];
                 if tab.group_id != group_id || rank(tab) != wanted {

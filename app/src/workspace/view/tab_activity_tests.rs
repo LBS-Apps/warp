@@ -12,6 +12,7 @@ use warpui::{App, EntityId, Event, SingletonEntity, ViewHandle, WindowId, Window
 
 use super::{AgentActivity, POINTER_REST_DELAY};
 use crate::tab::tab_position_id;
+use crate::terminal::TerminalView;
 use crate::terminal::model::ansi::Handler;
 use crate::workspace::Workspace;
 use crate::workspace::tab_group::TabGroupId;
@@ -51,17 +52,31 @@ fn order(workspace: &ViewHandle<Workspace>, app: &App) -> Vec<EntityId> {
     })
 }
 
-/// Sets the title the way a program does, and reports it through the pane's own title.
-fn set_title(workspace: &ViewHandle<Workspace>, app: &mut App, tab: EntityId, title: &str) {
-    let terminal_view = workspace.read(app, |workspace, ctx| {
+fn terminal_view(
+    workspace: &ViewHandle<Workspace>,
+    app: &App,
+    tab: EntityId,
+) -> ViewHandle<TerminalView> {
+    workspace.read(app, |workspace, ctx| {
         let tab = workspace
             .tabs
             .iter()
             .find(|candidate| candidate.pane_group.id() == tab)
             .expect("the tab exists");
         tab.pane_group.as_ref(ctx).terminal_views(ctx)[0].clone()
+    })
+}
+
+/// Signals that the agent in the tab waits for the user, or no longer does.
+fn set_waits(workspace: &ViewHandle<Workspace>, app: &mut App, tab: EntityId, waits: bool) {
+    terminal_view(workspace, app, tab).update(app, |view, ctx| {
+        view.set_agent_waits_for_user(waits, ctx);
     });
-    terminal_view.update(app, |view, ctx| {
+}
+
+/// Sets the title the way a program does, and reports it through the pane's own title.
+fn set_title(workspace: &ViewHandle<Workspace>, app: &mut App, tab: EntityId, title: &str) {
+    terminal_view(workspace, app, tab).update(app, |view, ctx| {
         view.model.lock().set_title(Some(title.to_owned()));
         let pane_configuration = view.pane_configuration().clone();
         pane_configuration.update(ctx, |config, ctx| config.set_title(title, ctx));
@@ -189,6 +204,71 @@ fn a_working_tab_never_sinks_below_quiet_ones() {
         assert_eq!(order(&workspace, &app), [a, d, c, b]);
         set_title(&workspace, &mut app, b, WORKING);
         assert_eq!(order(&workspace, &app), [b, d, a, c]);
+    });
+}
+
+#[test]
+fn a_tab_that_waits_for_the_user_goes_above_the_working_ones() {
+    let _vertical_tabs_guard = FeatureFlag::VerticalTabs.override_enabled(true);
+
+    App::test((), |mut app| async move {
+        let (workspace, ids) = workspace_with_tabs(&mut app, 4);
+        let (a, b, c, d) = (ids[0], ids[1], ids[2], ids[3]);
+        let activity = |app: &App, tab| {
+            terminal_view(&workspace, app, tab)
+                .read(app, |view, _| AgentActivity::of_terminal(view))
+        };
+        set_title(&workspace, &mut app, c, WORKING);
+        set_title(&workspace, &mut app, b, WORKING);
+        assert_eq!(order(&workspace, &app), [b, c, a, d]);
+
+        // The signal arrives while the title still says that the agent works.
+        set_waits(&workspace, &mut app, c, true);
+        assert_eq!(activity(&app, c), Some(AgentActivity::Working));
+        assert_eq!(order(&workspace, &app), [b, c, a, d]);
+        set_title(&workspace, &mut app, c, STOPPED);
+        assert_eq!(activity(&app, c), Some(AgentActivity::Waiting));
+        assert_eq!(order(&workspace, &app), [c, b, a, d]);
+
+        // Or after it stopped, as for an idle agent of a reopened session.
+        set_title(&workspace, &mut app, d, STOPPED);
+        assert_eq!(order(&workspace, &app), [c, b, a, d]);
+        set_waits(&workspace, &mut app, d, true);
+        assert_eq!(order(&workspace, &app), [d, c, b, a], "the latest to wait");
+
+        set_title(&workspace, &mut app, a, WORKING);
+        assert_eq!(order(&workspace, &app), [d, c, a, b], "work starts below");
+
+        // An answer puts the agent to work, whatever it signalled before.
+        set_title(&workspace, &mut app, d, WORKING);
+        assert_eq!(activity(&app, d), Some(AgentActivity::Working));
+        assert_eq!(order(&workspace, &app), [c, d, a, b]);
+        set_waits(&workspace, &mut app, d, false);
+        set_title(&workspace, &mut app, d, STOPPED);
+        assert_eq!(activity(&app, d), Some(AgentActivity::Stopped));
+        assert_eq!(order(&workspace, &app), [c, a, b, d], "simply finished");
+
+        // Dismissed without work, and an agent that exits.
+        set_waits(&workspace, &mut app, c, false);
+        assert_eq!(order(&workspace, &app), [a, b, c, d]);
+        set_waits(&workspace, &mut app, c, true);
+        set_title(&workspace, &mut app, c, "~");
+        assert_eq!(activity(&app, c), None);
+    });
+}
+
+#[test]
+fn a_new_first_tab_that_waits_is_one_like_any_other() {
+    let _vertical_tabs_guard = FeatureFlag::VerticalTabs.override_enabled(true);
+
+    App::test((), |mut app| async move {
+        let (workspace, ids) = workspace_with_tabs(&mut app, 2);
+        let new = open_first(&workspace, &mut app);
+        set_title(&workspace, &mut app, new, STOPPED);
+        set_waits(&workspace, &mut app, new, true);
+        set_title(&workspace, &mut app, ids[1], STOPPED);
+        set_waits(&workspace, &mut app, ids[1], true);
+        assert_eq!(order(&workspace, &app), [ids[1], new, ids[0]]);
     });
 }
 
