@@ -1,3 +1,4 @@
+pub(crate) mod account_usage;
 pub(super) mod chips;
 pub mod editor;
 mod environment_selector;
@@ -48,6 +49,9 @@ use warpui::{
     ViewHandle,
 };
 
+use self::account_usage::AccountUsageButton;
+#[cfg(feature = "voice_input")]
+use self::account_usage::BUTTON_GAP;
 pub(crate) use self::environment_selector::{
     EnvironmentSelector, EnvironmentSelectorEvent, EnvironmentSelectorTarget,
 };
@@ -197,6 +201,9 @@ pub struct AgentInputFooter {
     terminal_view_id: EntityId,
     #[cfg_attr(not(feature = "voice_input"), allow(unused))]
     mic_button: ViewHandle<ActionButton>,
+    /// Sits beside the microphone of the CLI agent toolbar.
+    #[cfg_attr(not(feature = "voice_input"), allow(unused))]
+    account_usage_button: ViewHandle<AccountUsageButton>,
     nld_button: ViewHandle<ActionButton>,
     file_button: ViewHandle<ActionButton>,
     start_remote_control_button: ViewHandle<ActionButton>,
@@ -407,6 +414,9 @@ impl AgentInputFooter {
             button
         });
 
+        let account_usage_button =
+            ctx.add_typed_action_view(|ctx| AccountUsageButton::new(terminal_view_id, ctx));
+
         #[cfg(feature = "voice_input")]
         {
             let tooltip = AISettings::as_ref(ctx)
@@ -578,6 +588,11 @@ impl AgentInputFooter {
                 .on_click(|ctx| {
                     ctx.dispatch_typed_action(AgentInputFooterAction::DismissPluginChip);
                 })
+        });
+
+        // The accounts' usage has become known or changed: make room for its button.
+        ctx.observe(&CLIAgentSessionsModel::handle(ctx), |_, _, ctx| {
+            ctx.notify()
         });
 
         // Toggle rich input button label when CLI input session opens/closes.
@@ -968,6 +983,7 @@ impl AgentInputFooter {
             ambient_agent_view_model: None,
             nld_button,
             mic_button,
+            account_usage_button,
             file_button,
             file_explorer_button,
             rich_input_button,
@@ -1606,7 +1622,7 @@ impl AgentInputFooter {
                 #[cfg(feature = "voice_input")]
                 {
                     let enabled = Self::is_cli_voice_input_enabled(app);
-                    enabled.then(|| ChildView::new(&self.mic_button).finish())
+                    enabled.then(|| self.render_cli_microphone(app))
                 }
                 #[cfg(not(feature = "voice_input"))]
                 None
@@ -1692,10 +1708,34 @@ impl AgentInputFooter {
         }
     }
 
+    #[cfg(all(test, feature = "voice_input"))]
+    pub(crate) fn account_usage_button(&self) -> &ViewHandle<AccountUsageButton> {
+        &self.account_usage_button
+    }
+
+    /// The microphone, with the usage of the signed-in accounts beside it when that is known.
+    #[cfg(feature = "voice_input")]
+    fn render_cli_microphone(&self, app: &AppContext) -> Box<dyn Element> {
+        let microphone = ChildView::new(&self.mic_button).finish();
+        if CLIAgentSessionsModel::as_ref(app)
+            .session_usage(self.terminal_view_id)
+            .is_none()
+        {
+            return microphone;
+        }
+        Flex::row()
+            .with_main_axis_size(MainAxisSize::Min)
+            .with_cross_axis_alignment(CrossAxisAlignment::Center)
+            .with_spacing(BUTTON_GAP)
+            .with_child(ChildView::new(&self.account_usage_button).finish())
+            .with_child(microphone)
+            .finish()
+    }
+
     fn render_cli_mode_footer(&self, app: &AppContext) -> Box<dyn Element> {
         #[cfg(feature = "voice_input")]
         if self.is_voice_button_inline(&self.terminal_model.lock(), app) {
-            return EventHandler::new(ChildView::new(&self.mic_button).finish())
+            return EventHandler::new(self.render_cli_microphone(app))
                 .on_right_mouse_down(|ctx, _, position, _| {
                     ctx.dispatch_typed_action(AgentInputFooterAction::ShowContextMenu { position });
                     DispatchEventResult::StopPropagation

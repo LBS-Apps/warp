@@ -3,6 +3,7 @@ pub mod event;
 pub mod listener;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) mod plugin_manager;
+pub mod usage;
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -405,6 +406,8 @@ pub struct CLIAgentSessionsModel {
     next_ctrl_c_token: u64,
     /// Which signed-in account each session uses. See [`account`].
     accounts: account::SessionAccounts,
+    /// How much of each account's limits is used. See [`usage`].
+    usage: usage::UsageFeed,
 }
 
 impl Entity for CLIAgentSessionsModel {
@@ -421,6 +424,7 @@ impl CLIAgentSessionsModel {
             ctrl_c_cancel_state: HashMap::new(),
             next_ctrl_c_token: 0,
             accounts: Default::default(),
+            usage: Default::default(),
         }
     }
 

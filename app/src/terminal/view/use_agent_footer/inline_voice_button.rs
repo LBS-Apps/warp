@@ -2,7 +2,8 @@
 //!
 //! When voice input is the only item left in the CLI agent toolbar, a strip of its own costs more
 //! than a row of the terminal for one button. The agent's bottom line (Claude Code's permission
-//! mode) is mostly empty, so the button goes there instead.
+//! mode) is mostly empty, so the button goes there instead, together with the button for the
+//! accounts' usage when there is one.
 
 use pathfinder_geometry::vector::vec2f;
 use warp_core::ui::appearance::Appearance;
@@ -11,10 +12,12 @@ use warpui::elements::{
     ChildAnchor, ChildView, Container, OffsetPositioning, ParentAnchor, ParentElement,
     ParentOffsetBounds, Stack,
 };
-use warpui::{AppContext, Element};
+use warpui::{AppContext, Element, SingletonEntity as _};
 
 use super::super::TerminalView;
+use crate::ai::blocklist::agent_view::agent_input_footer::account_usage::BUTTON_GAP;
 use crate::terminal::TerminalModel;
+use crate::terminal::cli_agent_sessions::CLIAgentSessionsModel;
 use crate::view_components::action_button::ButtonSize;
 
 /// Matches the two columns by which Claude Code indents the text on this line.
@@ -42,7 +45,15 @@ impl TerminalView {
                 .collect()
         });
         let button_width = ButtonSize::AgentInputButton.button_height(appearance, app);
-        let button_columns = (button_width / cell_width).ceil() as usize;
+        let has_usage_button = CLIAgentSessionsModel::as_ref(app)
+            .session_usage(self.view_id)
+            .is_some();
+        let width = if has_usage_button {
+            2. * button_width + BUTTON_GAP
+        } else {
+            button_width
+        };
+        let button_columns = (width / cell_width).ceil() as usize;
         let right_column = button_right_column(&occupied, button_columns);
 
         Stack::new()

@@ -5,10 +5,9 @@
 //! What the last run of the app left stays beside it as `tab_order.previous.json`: by the time
 //! anything can be reopened, this run has written its own.
 
-use std::fs;
-use std::io;
 use std::path::Path;
 use std::sync::Mutex;
+use std::{fs, io};
 
 use serde::Serialize;
 use warp_errors::report_error;

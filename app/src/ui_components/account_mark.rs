@@ -68,6 +68,28 @@ fn disc_color(account: u8) -> ColorU {
     DISC_COLORS[usize::from(account.saturating_sub(1)) % DISC_COLORS.len()]
 }
 
+/// The disc alone, in the account's color.
+pub(crate) fn render_account_disc(
+    account: u8,
+    size: f32,
+    appearance: &Appearance,
+) -> Box<dyn Element> {
+    let digit_size = size * DIGIT_SIZE / DISC_SIZE;
+    let digit = Text::new_inline(account.to_string(), appearance.ui_font_family(), digit_size)
+        .with_style(Properties::default().weight(Weight::Bold))
+        .with_color(DIGIT_COLOR)
+        .finish();
+    Container::new(
+        ConstrainedBox::new(Align::new(digit).finish())
+            .with_width(size)
+            .with_height(size)
+            .finish(),
+    )
+    .with_background(WarpThemeFill::Solid(disc_color(account)))
+    .with_corner_radius(CornerRadius::with_all(Radius::Percentage(50.)))
+    .finish()
+}
+
 /// Draws the disc over `icon`: bottom right, or top right when that corner holds a status badge.
 /// The result is `total_size` wide and high.
 pub(crate) fn render_with_account_mark(
@@ -77,20 +99,7 @@ pub(crate) fn render_with_account_mark(
     has_status_badge: bool,
     appearance: &Appearance,
 ) -> Box<dyn Element> {
-    let digit = Text::new_inline(account.to_string(), appearance.ui_font_family(), DIGIT_SIZE)
-        .with_style(Properties::default().weight(Weight::Bold))
-        .with_color(DIGIT_COLOR)
-        .finish();
-    let disc = Container::new(
-        ConstrainedBox::new(Align::new(digit).finish())
-            .with_width(DISC_SIZE)
-            .with_height(DISC_SIZE)
-            .finish(),
-    )
-    .with_background(WarpThemeFill::Solid(disc_color(account)))
-    .with_corner_radius(CornerRadius::with_all(Radius::Percentage(50.)))
-    .finish();
-    let disc_with_ring = Container::new(disc)
+    let disc_with_ring = Container::new(render_account_disc(account, DISC_SIZE, appearance))
         .with_uniform_padding(RING_WIDTH)
         .with_background(appearance.theme().background())
         .with_corner_radius(CornerRadius::with_all(Radius::Percentage(50.)))

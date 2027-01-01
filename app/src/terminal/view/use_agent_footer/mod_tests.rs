@@ -598,3 +598,196 @@ fn lone_microphone_shares_the_bottom_line_of_a_full_screen_agent() {
         assert!(!is_inline(&mut app), "other items need the strip");
     });
 }
+
+#[cfg(feature = "voice_input")]
+#[test]
+fn account_usage_opens_on_hover_and_stays_open_after_a_click() {
+    use std::time::Duration;
+
+    use pathfinder_geometry::rect::RectF;
+    use pathfinder_geometry::vector::{Vector2F, vec2f};
+    use warpui::Event;
+    use warpui::r#async::Timer;
+
+    use crate::ai::blocklist::agent_view::agent_input_footer::account_usage::{
+        button_position_id, popup_position_id,
+    };
+    use crate::ai::blocklist::agent_view::agent_input_footer::toolbar_item::AgentToolbarItemKind;
+    use crate::terminal::cli_agent_sessions::usage::{AccountUsage, UsageLimit};
+    use crate::terminal::session_settings::{CLIAgentToolbarChipSelection, SessionSettings};
+
+    App::test((), |mut app| async move {
+        initialize_app_for_terminal_view(&mut app);
+        let terminal = add_window_with_terminal(&mut app, None);
+        let window_id = app.read(|ctx| terminal.window_id(ctx));
+        let view_id = terminal.id();
+        SessionSettings::handle(&app).update(&mut app, |settings, ctx| {
+            settings
+                .cli_agent_footer_chip_selection
+                .set_value(
+                    CLIAgentToolbarChipSelection::Custom {
+                        left: vec![],
+                        right: vec![AgentToolbarItemKind::VoiceInput],
+                    },
+                    ctx,
+                )
+                .unwrap();
+        });
+        // The app's own drawing: it draws again only the views that ask for it, and then repeats the
+        // pointer's position to them.
+        let presenter = app
+            .read(|ctx| ctx.presenter(window_id))
+            .expect("the window is drawn");
+        let window = app
+            .read(|ctx| Some(ctx.windows().platform_window(window_id)?.size()))
+            .expect("the window has a size");
+        let position =
+            |id: String| -> Option<RectF> { presenter.borrow().position_cache().get_position(id) };
+        let send = |app: &mut App, event: Event| {
+            let presenter = presenter.clone();
+            app.update(|ctx| ctx.simulate_window_event(event, window_id, presenter));
+        };
+        let point_at = |app: &mut App, at: Vector2F| {
+            for x_offset in [0., 1., 2.] {
+                send(
+                    app,
+                    Event::MouseMoved {
+                        position: at + vec2f(x_offset, 0.),
+                        cmd: false,
+                        shift: false,
+                        is_synthetic: false,
+                    },
+                );
+            }
+        };
+        let click = |app: &mut App, at: Vector2F| {
+            let modifiers = Default::default();
+            send(
+                app,
+                Event::LeftMouseDown {
+                    position: at,
+                    modifiers,
+                    click_count: 1,
+                    is_first_mouse: false,
+                },
+            );
+            send(
+                app,
+                Event::LeftMouseUp {
+                    position: at,
+                    modifiers,
+                },
+            );
+        };
+        let is_open = |app: &App| {
+            terminal.read(app, |view, ctx| {
+                view.use_agent_footer
+                    .as_ref(ctx)
+                    .agent_input_footer
+                    .as_ref(ctx)
+                    .account_usage_button()
+                    .as_ref(ctx)
+                    .is_open()
+            })
+        };
+        let rest_at = async |app: &mut App, at: Vector2F| {
+            point_at(app, at);
+            Timer::after(Duration::from_millis(700)).await;
+        };
+
+        let account = |number| AccountUsage {
+            number,
+            name: format!("account{number}@example.com"),
+            measured_at: Some(chrono::Utc::now()),
+            limits: vec![UsageLimit {
+                name: "Week".to_owned(),
+                used_percent: 80.,
+                resets_at: Some(chrono::Utc::now() + chrono::TimeDelta::hours(5)),
+            }],
+        };
+        let set_usage = |app: &mut App, accounts: Vec<AccountUsage>| {
+            CLIAgentSessionsModel::handle(app).update(app, |sessions, ctx| {
+                sessions.set_usage(accounts, ctx);
+            });
+        };
+
+        // The button is there whichever comes last, the session or the numbers.
+        set_usage(&mut app, vec![account(1), account(2)]);
+        terminal.update(&mut app, |view, ctx| {
+            CLIAgentSessionsModel::handle(ctx).update(ctx, |sessions, ctx| {
+                sessions.set_session_account(view.view_id, Some(1));
+                sessions.set_session(
+                    view.view_id,
+                    CLIAgentSession {
+                        agent: CLIAgent::Claude,
+                        status: CLIAgentSessionStatus::InProgress,
+                        session_context: CLIAgentSessionContext::default(),
+                        input_state: CLIAgentInputState::Closed,
+                        should_auto_toggle_input: false,
+                        listener: None,
+                        remote_host: None,
+                        plugin_version: None,
+                        draft_text: None,
+                        custom_command_prefix: None,
+                        received_rich_notification: false,
+                    },
+                    ctx,
+                );
+            });
+            view.model.lock().enter_alt_screen(true);
+            ctx.notify();
+        });
+        // The terminal takes its size from the first time it is drawn.
+        Timer::after(Duration::from_millis(200)).await;
+        let first = position(button_position_id(view_id)).expect("the button is drawn");
+        set_usage(&mut app, vec![]);
+        assert_eq!(position(button_position_id(view_id)), None, "no numbers");
+        set_usage(&mut app, vec![account(1), account(2)]);
+        let button = position(button_position_id(view_id)).expect("the button is drawn");
+        assert_eq!(button, first);
+        assert!(button.min_y() > window.y() * 0.9, "{button:?}");
+        assert!(!is_open(&app));
+        let far_away = vec2f(20., 20.);
+
+        // Crossing the button quickly opens nothing; staying on it does.
+        point_at(&mut app, button.center());
+        rest_at(&mut app, far_away).await;
+        assert!(!is_open(&app));
+        rest_at(&mut app, button.center()).await;
+        assert!(is_open(&app));
+        let popup = position(popup_position_id(view_id)).expect("the popup is drawn");
+        assert!(popup.max_y() < button.min_y(), "{popup:?} {button:?}");
+        assert!(
+            popup.min_y() > 0. && popup.max_x() <= window.x(),
+            "{popup:?}"
+        );
+
+        // It stays while the pointer is on the numbers, pressed or not, and goes when it leaves.
+        rest_at(&mut app, popup.center()).await;
+        assert!(is_open(&app));
+        click(&mut app, popup.center());
+        assert!(is_open(&app));
+        rest_at(&mut app, far_away).await;
+        assert!(!is_open(&app));
+
+        // A click keeps it open without the pointer, and the next one closes it for good.
+        rest_at(&mut app, button.center()).await;
+        click(&mut app, button.center());
+        rest_at(&mut app, far_away).await;
+        assert!(is_open(&app));
+        rest_at(&mut app, button.center()).await;
+        click(&mut app, button.center());
+        assert!(!is_open(&app));
+        rest_at(&mut app, button.center()).await;
+        assert!(!is_open(&app), "the pointer never left the button");
+        rest_at(&mut app, far_away).await;
+
+        // So does a click anywhere else.
+        rest_at(&mut app, button.center()).await;
+        click(&mut app, button.center());
+        rest_at(&mut app, far_away).await;
+        assert!(is_open(&app));
+        click(&mut app, far_away);
+        assert!(!is_open(&app));
+    });
+}

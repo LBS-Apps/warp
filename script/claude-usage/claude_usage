@@ -1,0 +1,56 @@
+#!/usr/bin/python3 -I
+"""Prints how much of each Claude account's limits is used, for the button beside the microphone.
+
+Copy it to `claude_usage` in Warp's config folder. It asks claude-swap (`cswap`), which knows the
+signed-in accounts and decides by itself when Anthropic may be asked again. Only names, percentages
+and times are passed on. The format is described in
+`app/src/terminal/cli_agent_sessions/usage.rs`.
+"""
+
+import json
+import os
+import subprocess
+import sys
+
+CSWAP = os.path.expanduser("~/.local/bin/cswap")
+# An app opened from the Dock has no shell PATH. Nothing else may be on this one: cswap looks for
+# `claude` by name and must not find a wrapper that calls cswap again.
+ENV = {
+    "HOME": os.path.expanduser("~"),
+    "USER": os.environ.get("USER", ""),
+    "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+    "LANG": "en_US.UTF-8",
+}
+
+
+def limit(name, window):
+    if not isinstance(window, dict) or window.get("pct") is None:
+        return []
+    return [{"name": name, "used_percent": window["pct"], "resets_at": window.get("resetsAt")}]
+
+
+def account(entry):
+    usage = entry.get("usage") or {}
+    limits = limit("Week", usage.get("sevenDay")) + limit("Session", usage.get("fiveHour"))
+    for window in usage.get("scoped") or []:
+        limits += limit(window.get("name") or "Other", window)
+    return {
+        "number": entry["number"],
+        "name": entry.get("email") or f"Account {entry['number']}",
+        "measured_at": entry.get("usageFetchedAt"),
+        "limits": limits,
+    }
+
+
+def main():
+    run = subprocess.run(
+        [CSWAP, "list", "--json"], env=ENV, capture_output=True, timeout=50, stdin=subprocess.DEVNULL
+    )
+    if run.returncode:
+        sys.exit(run.returncode)
+    accounts = json.loads(run.stdout)["accounts"]
+    json.dump({"accounts": [account(entry) for entry in accounts]}, sys.stdout)
+
+
+if __name__ == "__main__":
+    main()

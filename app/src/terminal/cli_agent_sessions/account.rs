@@ -55,11 +55,13 @@ fn read_shared_account(file: &Path) -> Option<u8> {
 }
 
 impl CLIAgentSessionsModel {
-    /// A model that follows the shared login's account for as long as the app runs.
+    /// A model that follows the shared login's account, and the usage of all accounts, for as long
+    /// as the app runs.
     pub fn new_following_shared_account(ctx: &mut ModelContext<Self>) -> Self {
         let mut model = Self::new();
         model.accounts.shared = read_shared_account(&shared_account_file());
         Self::poll_shared_account(ctx);
+        model.follow_usage(&warp_core::paths::data_dir(), ctx);
         model
     }
 
@@ -103,10 +105,17 @@ impl CLIAgentSessionsModel {
         self.accounts.own.remove(&terminal_view_id);
     }
 
+    /// Whether the accounts of this machine have anything to do with this terminal.
+    pub(super) fn is_local_claude_session(&self, terminal_view_id: EntityId) -> bool {
+        self.session(terminal_view_id)
+            .is_some_and(|session| session.agent == CLIAgent::Claude && !session.is_remote())
+    }
+
     /// The account number to show for this terminal: local Claude Code sessions only.
     pub fn session_account(&self, terminal_view_id: EntityId) -> Option<u8> {
-        self.session(terminal_view_id)
-            .filter(|session| session.agent == CLIAgent::Claude && !session.is_remote())?;
+        if !self.is_local_claude_session(terminal_view_id) {
+            return None;
+        }
         self.accounts
             .own
             .get(&terminal_view_id)
