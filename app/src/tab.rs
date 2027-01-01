@@ -375,6 +375,9 @@ pub struct TabData {
     pub(crate) agent_activity: HashMap<EntityId, AgentActivity>,
     /// True for a tab opened before all others until an agent in it first works.
     pub(crate) awaits_first_task: bool,
+    /// True for a tab that the user dragged down while its agent waited for them, until they
+    /// are back in it with an agent at work.
+    pub(crate) is_parked: bool,
 }
 
 const TAB_COLOR_ICON_PATH: &str = "bundled/svg/ellipse.svg";
@@ -397,6 +400,7 @@ impl TabData {
             pinned: false,
             agent_activity: HashMap::new(),
             awaits_first_task: false,
+            is_parked: false,
         }
     }
 

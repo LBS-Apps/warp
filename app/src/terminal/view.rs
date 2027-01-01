@@ -553,6 +553,7 @@ use crate::workflows::WorkflowSelectionSource;
 use crate::workflows::workflow::Workflow;
 use crate::workspace::sync_inputs::SyncedInputState;
 use crate::workspace::view::cloud_agent_capacity_modal::CloudAgentCapacityModalVariant;
+use crate::workspace::view::tab_activity::AgentWait;
 use crate::workspace::{
     CommandSearchOptions, ForkAIConversationParams, ForkFromExchange,
     ForkedConversationDestination, OneTimeModalModel, ToastStack, WorkspaceAction,
@@ -2900,8 +2901,8 @@ pub struct TerminalView {
     /// The title of the terminal view to show when there is no selected conversation.
     terminal_title: String,
 
-    /// What the agent in this terminal last signalled: whether it waits for the user.
-    agent_waits_for_user: bool,
+    /// What the agent in this terminal last signalled that it waits for.
+    agent_wait: AgentWait,
 
     // If there is a selected conversation in the view before bootstrapping (from loading a conversation into a new pane),
     // we want to keep the title as the conversation title, so we should ignore the model event setting the title after bootstrapping finishes
@@ -4513,7 +4514,7 @@ impl TerminalView {
             conversation_completed_callbacks: Default::default(),
             current_repo_path: None,
             terminal_title: Default::default(),
-            agent_waits_for_user: false,
+            agent_wait: AgentWait::default(),
             ignore_next_set_title_event: false,
             cli_subagent_views: Default::default(),
             cli_subagent_controller,
@@ -13735,7 +13736,7 @@ impl TerminalView {
                 }
 
                 if title.as_deref() == Some(AGENT_WAITING_SENTINEL) {
-                    self.set_agent_waits_for_user(body.trim() == "1", ctx);
+                    self.set_agent_wait(AgentWait::from_signal(body), ctx);
                     return;
                 }
 

@@ -4,8 +4,9 @@ use serde_with::skip_serializing_none;
 /// Sentinel title that identifies structured CLI-agent events sent via OSC 777.
 pub const CLI_AGENT_NOTIFICATION_SENTINEL: &str = "warp://cli-agent";
 
-/// Sentinel title of the OSC 777 signal that says whether an agent waits for its user:
-/// the body is `1` when it does and `0` when it does not.
+/// Sentinel title of the OSC 777 signal that says what an agent that stops waits for: the
+/// body is `1` for its user, `2` for work it left running that will wake it, and `0` for
+/// nothing.
 pub const AGENT_WAITING_SENTINEL: &str = "warp://agent-waiting";
 
 /// Environment variable set to `1` in terminals that understand [`AGENT_WAITING_SENTINEL`].

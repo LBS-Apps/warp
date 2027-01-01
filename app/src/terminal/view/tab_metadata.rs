@@ -4,6 +4,7 @@ use crate::context_chips::display_chip::GitLineChanges;
 use crate::context_chips::{ContextChipKind, git_line_changes_from_chips};
 use crate::pane_group::pane::PaneConfigurationEvent;
 use crate::terminal::TerminalView;
+use crate::workspace::view::tab_activity::{AgentWait, with_working_mark};
 
 impl TerminalView {
     fn prompt_chip_value(&self, chip_kind: &ContextChipKind, ctx: &AppContext) -> Option<String> {
@@ -25,25 +26,31 @@ impl TerminalView {
         Some(warp_util::path::user_friendly_path(&raw, home_dir.as_deref()).to_string())
     }
 
+    /// An agent that waits for its own background work still says in its title that it
+    /// stopped; here the title keeps the working mark.
     pub fn terminal_title_from_shell(&self) -> String {
         let model = self.model.lock();
         let fallback_title = model.shell_launch_state().display_name().to_owned();
-        model
+        let title = model
             .terminal_title()
             .filter(|title| !title.trim().is_empty())
-            .unwrap_or(fallback_title)
+            .unwrap_or(fallback_title);
+        match self.agent_wait {
+            AgentWait::Background => with_working_mark(title),
+            AgentWait::Nothing | AgentWait::User => title,
+        }
     }
 
-    pub fn agent_waits_for_user(&self) -> bool {
-        self.agent_waits_for_user
+    pub(crate) fn agent_wait(&self) -> AgentWait {
+        self.agent_wait
     }
 
     /// The tab's row and its place in the list depend on this as they do on the title.
-    pub(crate) fn set_agent_waits_for_user(&mut self, waits: bool, ctx: &mut ViewContext<Self>) {
-        if self.agent_waits_for_user == waits {
+    pub(crate) fn set_agent_wait(&mut self, wait: AgentWait, ctx: &mut ViewContext<Self>) {
+        if self.agent_wait == wait {
             return;
         }
-        self.agent_waits_for_user = waits;
+        self.agent_wait = wait;
         self.pane_configuration.update(ctx, |_, ctx| {
             ctx.emit(PaneConfigurationEvent::VerticalTabsTitleUpdated);
         });

@@ -25420,7 +25420,7 @@ impl TypedActionView for Workspace {
             DragTab {
                 tab_index,
                 tab_position,
-            } => self.on_tab_drag(*tab_index, *tab_position, ctx),
+            } => self.drag_tab(*tab_index, *tab_position, ctx),
             DropTab => {
                 let is_cross_window = CrossWindowTabDrag::as_ref(ctx).is_active();
                 let handed_off_tab_index =
@@ -28470,6 +28470,7 @@ impl Workspace {
         self.tabs.insert(index, tab_data);
         // Known from here on, so the tab stays where it was dropped.
         self.record_agent_activity(&pane_group, ctx);
+        self.park_if_waiting_below_others(index);
         self.activate_tab_internal(index, ctx);
         ctx.notify();
     }

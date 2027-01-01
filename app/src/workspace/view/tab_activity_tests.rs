@@ -10,7 +10,7 @@ use warpui::r#async::Timer;
 use warpui::presenter::Presenter;
 use warpui::{App, EntityId, Event, SingletonEntity, ViewHandle, WindowId, WindowInvalidation};
 
-use super::{AgentActivity, POINTER_REST_DELAY};
+use super::{AgentActivity, AgentWait, POINTER_REST_DELAY, with_working_mark};
 use crate::tab::tab_position_id;
 use crate::terminal::TerminalView;
 use crate::terminal::model::ansi::Handler;
@@ -69,8 +69,12 @@ fn terminal_view(
 
 /// Signals that the agent in the tab waits for the user, or no longer does.
 fn set_waits(workspace: &ViewHandle<Workspace>, app: &mut App, tab: EntityId, waits: bool) {
+    signal(workspace, app, tab, if waits { "1" } else { "0" });
+}
+
+fn signal(workspace: &ViewHandle<Workspace>, app: &mut App, tab: EntityId, body: &str) {
     terminal_view(workspace, app, tab).update(app, |view, ctx| {
-        view.set_agent_waits_for_user(waits, ctx);
+        view.set_agent_wait(AgentWait::from_signal(body), ctx);
     });
 }
 
@@ -122,6 +126,76 @@ fn point_at_row(
             ctx.simulate_window_event(event, window_id, presenter);
         });
     }
+}
+
+/// Drags the row at `from` until it is at `to`, one row per move, and lets it go there.
+/// Then the pointer leaves the list, which would otherwise hold still below it.
+fn drag_row(
+    workspace: &ViewHandle<Workspace>,
+    app: &mut App,
+    presenter: &Rc<RefCell<Presenter>>,
+    from: usize,
+    to: usize,
+) {
+    let window_id = workspace.read(app, |workspace, _| workspace.window_id);
+    let tab = order(workspace, app)[from];
+    let row_center = |app: &mut App, index: usize| {
+        draw(app, window_id, presenter);
+        presenter
+            .borrow()
+            .position_cache()
+            .get_position(tab_position_id(index))
+            .expect("the row is drawn")
+            .center()
+    };
+    let send = |app: &mut App, event: Event| {
+        let presenter = presenter.clone();
+        app.update(|ctx| ctx.simulate_window_event(event, window_id, presenter));
+    };
+    let modifiers = Default::default();
+
+    let start = row_center(app, from);
+    let target = row_center(app, to);
+    send(
+        app,
+        Event::LeftMouseDown {
+            position: start,
+            modifiers,
+            click_count: 1,
+            is_first_mouse: false,
+        },
+    );
+    let past_target = target + (target - start).normalize() * 4.;
+    for _ in 0..=from.abs_diff(to) + 1 {
+        send(
+            app,
+            Event::LeftMouseDragged {
+                position: past_target,
+                modifiers,
+            },
+        );
+        draw(app, window_id, presenter);
+    }
+    send(
+        app,
+        Event::LeftMouseUp {
+            position: past_target,
+            modifiers,
+        },
+    );
+    draw(app, window_id, presenter);
+    for x in [1000., 1001.] {
+        send(
+            app,
+            Event::MouseMoved {
+                position: vec2f(x, 400.),
+                cmd: false,
+                shift: false,
+                is_synthetic: false,
+            },
+        );
+    }
+    assert_eq!(order(workspace, app)[to], tab, "the drag itself");
 }
 
 #[test]
@@ -254,6 +328,135 @@ fn a_tab_that_waits_for_the_user_goes_above_the_working_ones() {
         set_waits(&workspace, &mut app, c, true);
         set_title(&workspace, &mut app, c, "~");
         assert_eq!(activity(&app, c), None);
+    });
+}
+
+#[test]
+fn an_agent_that_waits_for_its_background_work_keeps_the_working_mark() {
+    let _vertical_tabs_guard = FeatureFlag::VerticalTabs.override_enabled(true);
+
+    App::test((), |mut app| async move {
+        let (workspace, ids) = workspace_with_tabs(&mut app, 3);
+        let (a, b, c) = (ids[0], ids[1], ids[2]);
+        let title = |app: &App, tab| {
+            terminal_view(&workspace, app, tab)
+                .read(app, |view, _| view.terminal_title_from_shell())
+        };
+        set_title(&workspace, &mut app, b, WORKING);
+        set_title(&workspace, &mut app, c, WORKING);
+        assert_eq!(order(&workspace, &app), [c, b, a]);
+
+        signal(&workspace, &mut app, c, "2");
+        set_title(&workspace, &mut app, c, STOPPED);
+        assert_eq!(title(&app, c), WORKING);
+        assert_eq!(
+            order(&workspace, &app),
+            [c, b, a],
+            "still among the working"
+        );
+
+        // The work is done and wakes it, and then it has nothing left to wait for.
+        set_title(&workspace, &mut app, c, WORKING_NEXT_FRAME);
+        assert_eq!(title(&app, c), WORKING_NEXT_FRAME);
+        signal(&workspace, &mut app, c, "0");
+        set_title(&workspace, &mut app, c, STOPPED);
+        assert_eq!(title(&app, c), STOPPED);
+        assert_eq!(order(&workspace, &app), [b, c, a]);
+
+        // The agent exits with the signal still on.
+        signal(&workspace, &mut app, c, "2");
+        set_title(&workspace, &mut app, c, "~");
+        assert_eq!(title(&app, c), "~");
+    });
+}
+
+#[test]
+fn the_working_mark_replaces_only_a_stopped_agents_mark() {
+    let marked = |title: &str| with_working_mark(title.to_owned());
+    assert_eq!(marked(STOPPED), WORKING);
+    assert_eq!(marked("\u{2733}\u{FE0E} Fix the build"), WORKING);
+    assert_eq!(marked(WORKING_NEXT_FRAME), WORKING_NEXT_FRAME);
+    assert_eq!(marked("~/warp"), "~/warp");
+    assert_eq!(marked("\u{2733}no space"), "\u{2733}no space");
+}
+
+#[test]
+fn a_waiting_tab_dragged_down_stays_there_until_the_user_is_back_in_it() {
+    let _vertical_tabs_guard = FeatureFlag::VerticalTabs.override_enabled(true);
+
+    App::test((), |mut app| async move {
+        let (workspace, ids) = workspace_with_tabs(&mut app, 4);
+        let (a, b, c, d) = (ids[0], ids[1], ids[2], ids[3]);
+        workspace.update(&mut app, |workspace, _| {
+            workspace.vertical_tabs_panel_open = true;
+        });
+        let window_id = workspace.read(&app, |workspace, _| workspace.window_id);
+        let presenter = Rc::new(RefCell::new(Presenter::new(window_id)));
+        for id in [b, a] {
+            set_title(&workspace, &mut app, id, STOPPED);
+            set_waits(&workspace, &mut app, id, true);
+        }
+        assert_eq!(order(&workspace, &app), [a, b, c, d]);
+
+        drag_row(&workspace, &mut app, &presenter, 0, 3);
+        assert_eq!(order(&workspace, &app), [b, c, d, a]);
+
+        // Whatever happens in the other tabs.
+        set_title(&workspace, &mut app, d, WORKING);
+        assert_eq!(order(&workspace, &app), [b, d, c, a]);
+        set_title(&workspace, &mut app, d, STOPPED);
+        set_waits(&workspace, &mut app, d, true);
+        assert_eq!(order(&workspace, &app), [d, b, c, a]);
+
+        // Or when it says once more that it waits.
+        set_waits(&workspace, &mut app, a, false);
+        set_waits(&workspace, &mut app, a, true);
+        assert_eq!(order(&workspace, &app), [d, b, c, a]);
+
+        // Or when it works for a while on its own.
+        set_title(&workspace, &mut app, a, WORKING);
+        assert_eq!(order(&workspace, &app), [d, b, c, a]);
+        set_title(&workspace, &mut app, a, STOPPED);
+        assert_eq!(order(&workspace, &app), [d, b, c, a]);
+
+        // An answer puts it back in order, and its next question goes to the top.
+        workspace.update(&mut app, |workspace, ctx| {
+            workspace.activate_tab_internal(3, ctx);
+        });
+        assert_eq!(order(&workspace, &app), [d, b, c, a], "only looked at");
+        set_title(&workspace, &mut app, a, WORKING);
+        assert_eq!(order(&workspace, &app), [d, b, a, c]);
+        set_title(&workspace, &mut app, a, STOPPED);
+        assert_eq!(order(&workspace, &app), [a, d, b, c]);
+    });
+}
+
+#[test]
+fn a_waiting_tab_dragged_back_up_is_in_order_again() {
+    let _vertical_tabs_guard = FeatureFlag::VerticalTabs.override_enabled(true);
+
+    App::test((), |mut app| async move {
+        let (workspace, ids) = workspace_with_tabs(&mut app, 4);
+        let (a, b, c, d) = (ids[0], ids[1], ids[2], ids[3]);
+        workspace.update(&mut app, |workspace, _| {
+            workspace.vertical_tabs_panel_open = true;
+        });
+        let window_id = workspace.read(&app, |workspace, _| workspace.window_id);
+        let presenter = Rc::new(RefCell::new(Presenter::new(window_id)));
+        for id in [b, a] {
+            set_title(&workspace, &mut app, id, STOPPED);
+            set_waits(&workspace, &mut app, id, true);
+        }
+
+        // Among the waiting tabs the order is his, and both stay above the rest.
+        drag_row(&workspace, &mut app, &presenter, 0, 1);
+        set_title(&workspace, &mut app, d, WORKING);
+        assert_eq!(order(&workspace, &app), [b, a, d, c]);
+
+        drag_row(&workspace, &mut app, &presenter, 0, 3);
+        drag_row(&workspace, &mut app, &presenter, 3, 0);
+        set_title(&workspace, &mut app, c, WORKING);
+        assert_eq!(order(&workspace, &app), [b, a, c, d]);
     });
 }
 
