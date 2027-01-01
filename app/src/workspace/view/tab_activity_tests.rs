@@ -28,7 +28,10 @@ const WORKING_NEXT_FRAME: &str = "\u{25D1} Fix the build";
 const STOPPED: &str = "\u{2733} Fix the build";
 
 /// A window with `count` tabs, and the tabs' ids from top to bottom.
-fn workspace_with_tabs(app: &mut App, count: usize) -> (ViewHandle<Workspace>, Vec<EntityId>) {
+pub(in crate::workspace::view) fn workspace_with_tabs(
+    app: &mut App,
+    count: usize,
+) -> (ViewHandle<Workspace>, Vec<EntityId>) {
     initialize_app(app);
     app.update(|ctx| {
         TabSettings::handle(ctx).update(ctx, |settings, ctx| {
@@ -45,7 +48,10 @@ fn workspace_with_tabs(app: &mut App, count: usize) -> (ViewHandle<Workspace>, V
     (workspace, ids)
 }
 
-fn order(workspace: &ViewHandle<Workspace>, app: &App) -> Vec<EntityId> {
+pub(in crate::workspace::view) fn order(
+    workspace: &ViewHandle<Workspace>,
+    app: &App,
+) -> Vec<EntityId> {
     workspace.read(app, |workspace, _| {
         workspace
             .tabs
@@ -90,7 +96,11 @@ fn set_title(workspace: &ViewHandle<Workspace>, app: &mut App, tab: EntityId, ti
     });
 }
 
-fn draw(app: &mut App, window_id: WindowId, presenter: &Rc<RefCell<Presenter>>) {
+pub(in crate::workspace::view) fn draw(
+    app: &mut App,
+    window_id: WindowId,
+    presenter: &Rc<RefCell<Presenter>>,
+) {
     app.update(|ctx| {
         let invalidation = WindowInvalidation {
             updated: ctx.view_ids_for_window(window_id).into_iter().collect(),

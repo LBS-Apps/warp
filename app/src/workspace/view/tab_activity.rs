@@ -247,7 +247,7 @@ impl Workspace {
         }
     }
 
-    fn dragged_tab_index(&self) -> Option<usize> {
+    pub(super) fn dragged_tab_index(&self) -> Option<usize> {
         self.tabs
             .iter()
             .position(|tab| tab.draggable_state.is_dragging())
@@ -351,4 +351,4 @@ impl Workspace {
 
 #[cfg(test)]
 #[path = "tab_activity_tests.rs"]
-mod tests;
+pub(super) mod tests;

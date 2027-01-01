@@ -16,6 +16,7 @@ pub(crate) mod onboarding;
 pub(crate) mod openwarp_launch_modal;
 pub(crate) mod orchestration_launch_modal;
 pub(crate) mod right_panel;
+mod slid_click;
 mod startup_directory;
 pub(crate) mod tab_activity;
 mod tab_grouping;
@@ -122,6 +123,7 @@ use warpui::{
     UpdateModel, UpdateView, View, ViewAsRef, ViewContext, ViewHandle, WeakViewHandle, WindowId,
 };
 
+use self::slid_click::PulledRow;
 use self::tab_activity::PendingTabRaises;
 use self::vertical_tabs::telemetry::{VerticalTabsDisplayOption, VerticalTabsTelemetryEvent};
 use self::vertical_tabs::{
@@ -1055,6 +1057,7 @@ pub struct Workspace {
     /// Each entry is the `pane_group.id()` of the corresponding tab.
     tab_mru_order: Vec<EntityId>,
     pending_tab_raises: PendingTabRaises,
+    pulled_row: PulledRow,
     pub(crate) hovered_tab_index: Option<TabBarHoverIndex>,
     tab_bar_hover_state: MouseStateHandle,
     tab_fixed_width: Option<f32>,
@@ -3458,6 +3461,7 @@ impl Workspace {
             active_tab_index: 0,
             tab_mru_order: Vec::new(),
             pending_tab_raises: PendingTabRaises::default(),
+            pulled_row: PulledRow::default(),
             hovered_tab_index: None,
             tab_bar_hover_state: Default::default(),
             traffic_light_mouse_states: Default::default(),
@@ -25005,6 +25009,7 @@ impl TypedActionView for Workspace {
                 // If we are renaming a tab, finish the rename before dragging.
                 self.finish_tab_rename(ctx);
                 self.current_workspace_state.is_tab_being_dragged = true;
+                self.start_row_pull();
             }
             StartGroupDrag(_group_id) => {
                 self.clear_tab_multi_selection(ctx);
@@ -25462,6 +25467,8 @@ impl TypedActionView for Workspace {
                     // from `Workspace::on_window_closed` once the source /
                     // preview window actually closes. See the field doc on
                     // `CrossWindowTabDrag::pending_source_window_closes`.
+                } else {
+                    self.finish_row_pull(ctx);
                 }
             }
             CopyAccessTokenToClipboard => {
@@ -29003,6 +29010,14 @@ impl Workspace {
         }
 
         let source_is_single_tab = self.tabs.len() == 1;
+        if uses_vertical_tabs(ctx) && !source_is_single_tab {
+            let may_leave = self
+                .pulled_row
+                .may_leave(is_drag_outside_tab_bar, Instant::now());
+            if is_drag_outside_tab_bar && !may_leave {
+                return;
+            }
+        }
         if (is_drag_outside_tab_bar || source_is_single_tab)
             && FeatureFlag::DragTabsToWindows.is_enabled()
         {
