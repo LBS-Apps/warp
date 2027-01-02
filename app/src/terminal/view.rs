@@ -138,7 +138,7 @@ use vec1::vec1;
 use warp_completer::meta::Span;
 use warp_core::r#async::debounce;
 use warp_core::channel::ChannelState;
-use warp_core::cli_agent_protocol::AGENT_WAITING_SENTINEL;
+use warp_core::cli_agent_protocol::{AGENT_ACCOUNT_SENTINEL, AGENT_WAITING_SENTINEL};
 use warp_core::command::ExitCode;
 use warp_core::context_flag::ContextFlag;
 use warp_core::semantic_selection::SemanticSelection;
@@ -13737,6 +13737,14 @@ impl TerminalView {
 
                 if title.as_deref() == Some(AGENT_WAITING_SENTINEL) {
                     self.set_agent_wait(AgentWait::from_signal(body), ctx);
+                    return;
+                }
+
+                if title.as_deref() == Some(AGENT_ACCOUNT_SENTINEL) {
+                    let view_id = self.view_id;
+                    CLIAgentSessionsModel::handle(ctx).update(ctx, |sessions, ctx| {
+                        sessions.on_agent_account_signal(view_id, body, ctx);
+                    });
                     return;
                 }
 

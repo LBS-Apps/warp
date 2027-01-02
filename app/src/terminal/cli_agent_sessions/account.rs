@@ -42,7 +42,7 @@ pub(crate) fn account_from_command(
     parse_account(folder.strip_prefix("account")?)
 }
 
-fn parse_account(text: &str) -> Option<u8> {
+pub(super) fn parse_account(text: &str) -> Option<u8> {
     text.trim().parse().ok().filter(|account| *account > 0)
 }
 
@@ -62,6 +62,7 @@ impl CLIAgentSessionsModel {
         model.accounts.shared = read_shared_account(&shared_account_file());
         Self::poll_shared_account(ctx);
         model.follow_usage(&warp_core::paths::data_dir(), ctx);
+        model.find_switch_program(&warp_core::paths::data_dir());
         model
     }
 

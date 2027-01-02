@@ -1,4 +1,5 @@
 pub mod account;
+pub mod account_switch;
 pub mod event;
 pub mod listener;
 #[cfg(not(target_family = "wasm"))]
@@ -408,6 +409,8 @@ pub struct CLIAgentSessionsModel {
     accounts: account::SessionAccounts,
     /// How much of each account's limits is used. See [`usage`].
     usage: usage::UsageFeed,
+    /// Moves a session to another account. See [`account_switch`].
+    switch: account_switch::AccountSwitch,
 }
 
 impl Entity for CLIAgentSessionsModel {
@@ -425,6 +428,7 @@ impl CLIAgentSessionsModel {
             next_ctrl_c_token: 0,
             accounts: Default::default(),
             usage: Default::default(),
+            switch: Default::default(),
         }
     }
 
@@ -509,6 +513,7 @@ impl CLIAgentSessionsModel {
         self.abort_pending_cancel(terminal_view_id);
         self.ctrl_c_cancel_state.remove(&terminal_view_id);
         self.forget_session_account(terminal_view_id);
+        self.forget_switch_answer(terminal_view_id);
         if let Some(session) = self.sessions.remove(&terminal_view_id) {
             ctx.emit(CLIAgentSessionsModelEvent::Ended {
                 terminal_view_id,

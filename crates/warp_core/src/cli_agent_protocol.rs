@@ -13,6 +13,13 @@ pub const AGENT_WAITING_SENTINEL: &str = "warp://agent-waiting";
 /// Anywhere else the signal would show up as a notification.
 pub const WARP_AGENT_WAITING_ENV: &str = "WARP_AGENT_WAITING";
 
+/// Sentinel title of the OSC 777 signal that says which of the user's accounts the agent in this
+/// terminal goes on with: the body is the account's number, `0` for the login that sessions share.
+pub const AGENT_ACCOUNT_SENTINEL: &str = "warp://agent-account";
+
+/// Environment variable set to `1` in terminals that understand [`AGENT_ACCOUNT_SENTINEL`].
+pub const WARP_AGENT_ACCOUNT_ENV: &str = "WARP_AGENT_ACCOUNT";
+
 /// Schema version emitted by the current CLI-agent notification protocol.
 pub const CLI_AGENT_PROTOCOL_VERSION: u32 = 1;
 

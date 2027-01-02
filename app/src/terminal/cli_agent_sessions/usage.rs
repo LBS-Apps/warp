@@ -24,6 +24,7 @@ use serde::Deserialize;
 use warpui::{EntityId, ModelContext};
 
 use super::CLIAgentSessionsModel;
+use super::account_switch::SwitchAnswer;
 
 const PROGRAM_NAME: &str = "claude_usage";
 const POLL_INTERVAL: Duration = Duration::from_secs(5 * 60);
@@ -70,6 +71,9 @@ pub struct SessionUsage<'a> {
     pub accounts: &'a [AccountUsage],
     /// The number of the account this session uses, when it is known.
     pub own_account: Option<u8>,
+    /// Whether the session can be moved to another of these accounts.
+    pub can_switch: bool,
+    pub switch_answer: Option<&'a SwitchAnswer>,
 }
 
 impl<'a> SessionUsage<'a> {
@@ -176,6 +180,8 @@ impl CLIAgentSessionsModel {
             || SessionUsage {
                 accounts: &self.usage.accounts,
                 own_account: self.session_account(terminal_view_id),
+                can_switch: self.can_switch_account(terminal_view_id),
+                switch_answer: self.switch_answer(terminal_view_id),
             },
         )
     }

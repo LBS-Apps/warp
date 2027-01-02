@@ -610,7 +610,7 @@ fn account_usage_opens_on_hover_and_stays_open_after_a_click() {
     use warpui::r#async::Timer;
 
     use crate::ai::blocklist::agent_view::agent_input_footer::account_usage::{
-        button_position_id, popup_position_id,
+        account_position_id, button_position_id, popup_position_id,
     };
     use crate::ai::blocklist::agent_view::agent_input_footer::toolbar_item::AgentToolbarItemKind;
     use crate::terminal::cli_agent_sessions::usage::{AccountUsage, UsageLimit};
@@ -789,5 +789,61 @@ fn account_usage_opens_on_hover_and_stays_open_after_a_click() {
         assert!(is_open(&app));
         click(&mut app, far_away);
         assert!(!is_open(&app));
+
+        // Without a program that moves sessions, the accounts are only shown.
+        rest_at(&mut app, button.center()).await;
+        assert_eq!(position(account_position_id(view_id, 2)), None);
+        rest_at(&mut app, far_away).await;
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+
+            let dir = tempfile::tempdir().unwrap();
+            let program = dir.path().join("claude_switch");
+            let asked = dir.path().join("asked");
+            let script = format!(
+                "#!/bin/sh\necho \"$1 $2\" >> '{}'\necho later\nexit 3\n",
+                asked.display()
+            );
+            std::fs::write(&program, script).unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            CLIAgentSessionsModel::handle(&app).update(&mut app, |sessions, ctx| {
+                sessions.find_switch_program(dir.path());
+                sessions.set_terminal_id(view_id, "abc".to_owned());
+                ctx.notify();
+            });
+            rest_at(&mut app, button.center()).await;
+            assert_eq!(
+                position(account_position_id(view_id, 1)),
+                None,
+                "its own account is not a choice"
+            );
+            let other = position(account_position_id(view_id, 2)).expect("a choice");
+            let popup = position(popup_position_id(view_id)).expect("the popup is drawn");
+            assert!(popup.contains_rect(other), "{popup:?} {other:?}");
+
+            rest_at(&mut app, other.center()).await;
+            click(&mut app, other.center());
+            for _ in 0..50 {
+                if position(account_position_id(view_id, 1)).is_some() {
+                    break;
+                }
+                Timer::after(Duration::from_millis(100)).await;
+            }
+            assert_eq!(std::fs::read_to_string(&asked).unwrap(), "2 abc\n");
+            assert!(is_open(&app), "the answer can be read");
+            assert!(
+                position(account_position_id(view_id, 1)).is_some(),
+                "it can still stay"
+            );
+
+            // The agent is there: the popup shows the new account as this session's own.
+            CLIAgentSessionsModel::handle(&app).update(&mut app, |sessions, ctx| {
+                sessions.on_agent_account_signal(view_id, "2", ctx);
+            });
+            assert!(position(account_position_id(view_id, 1)).is_some());
+            assert_eq!(position(account_position_id(view_id, 2)), None);
+        }
     });
 }

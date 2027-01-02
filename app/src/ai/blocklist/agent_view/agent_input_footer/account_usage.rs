@@ -3,7 +3,11 @@
 //! A ring fills up as the session's own account is used. Pointing at it opens the numbers of all
 //! accounts for as long as the pointer stays; a click keeps them open until the next click.
 //! [`crate::terminal::cli_agent_sessions::usage`] says where the numbers come from.
+//!
+//! Where [`crate::terminal::cli_agent_sessions::account_switch`] finds its program, a click on
+//! another account moves this session there.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -27,6 +31,7 @@ use warpui::{AppContext, Entity, EntityId, SingletonEntity, TypedActionView, Vie
 
 use super::AgentInputButtonTheme;
 use crate::terminal::cli_agent_sessions::CLIAgentSessionsModel;
+use crate::terminal::cli_agent_sessions::account_switch::SwitchAnswer;
 use crate::terminal::cli_agent_sessions::usage::{AccountUsage, SessionUsage};
 use crate::ui_components::account_mark::render_account_disc;
 use crate::view_components::action_button::{ActionButtonTheme as _, ButtonSize};
@@ -80,6 +85,11 @@ pub fn button_position_id(terminal_view_id: EntityId) -> String {
     format!("account_usage_button_{terminal_view_id}")
 }
 
+/// An account in the popup, when a click on it does something.
+pub fn account_position_id(terminal_view_id: EntityId, account: u8) -> String {
+    format!("account_usage_account_{terminal_view_id}_{account}")
+}
+
 /// The whole popup, frame included.
 pub fn popup_position_id(terminal_view_id: EntityId) -> String {
     format!("account_usage_popup_{terminal_view_id}")
@@ -89,6 +99,8 @@ pub struct AccountUsageButton {
     terminal_view_id: EntityId,
     button_mouse_state: MouseStateHandle,
     popup_mouse_state: MouseStateHandle,
+    /// One for each account that was ever listed.
+    account_mouse_states: HashMap<u8, MouseStateHandle>,
     is_kept_open: bool,
     /// Open only for as long as the pointer stays on the button or on the numbers.
     ///
@@ -105,27 +117,41 @@ pub enum AccountUsageAction {
     PointerEntered,
     Click,
     ClickOutside,
+    UseAccount(u8),
 }
 
 impl AccountUsageButton {
     pub fn new(terminal_view_id: EntityId, ctx: &mut ViewContext<Self>) -> Self {
         let sessions = CLIAgentSessionsModel::handle(ctx);
         // New numbers, and a session that starts, ends or moves to another account.
-        ctx.observe(&sessions, |_, _, ctx| ctx.notify());
+        ctx.observe(&sessions, |me, _, ctx| me.on_sessions_changed(ctx));
         ctx.subscribe_to_model(&sessions, |me, _, event, ctx| {
             if event.terminal_view_id() == me.terminal_view_id {
-                ctx.notify();
+                me.on_sessions_changed(ctx);
             }
         });
-        Self {
+        let mut button = Self {
             terminal_view_id,
             button_mouse_state: Default::default(),
             popup_mouse_state: Default::default(),
+            account_mouse_states: Default::default(),
             is_kept_open: false,
             is_open_for_pointer: false,
             checks_without_pointer: 0,
             pointer_timer: None,
+        };
+        button.on_sessions_changed(ctx);
+        button
+    }
+
+    fn on_sessions_changed(&mut self, ctx: &mut ViewContext<Self>) {
+        if let Some(usage) = CLIAgentSessionsModel::as_ref(ctx).session_usage(self.terminal_view_id)
+        {
+            for account in usage.accounts {
+                self.account_mouse_states.entry(account.number).or_default();
+            }
         }
+        ctx.notify();
     }
 
     pub(crate) fn is_open(&self) -> bool {
@@ -137,9 +163,19 @@ impl AccountUsageButton {
         self.is_open_for_pointer = false;
         self.stop_pointer_timer();
         // The popup is gone before it can see the pointer leave.
-        if let Ok(mut state) = self.popup_mouse_state.lock() {
-            state.reset_interaction_state();
+        for state in self
+            .account_mouse_states
+            .values()
+            .chain([&self.popup_mouse_state])
+        {
+            if let Ok(mut state) = state.lock() {
+                state.reset_interaction_state();
+            }
         }
+        let terminal_view_id = self.terminal_view_id;
+        CLIAgentSessionsModel::handle(ctx).update(ctx, |sessions, ctx| {
+            sessions.dismiss_switch_answer(terminal_view_id, ctx);
+        });
         ctx.notify();
     }
 
@@ -239,9 +275,9 @@ impl AccountUsageButton {
             .with_cross_axis_alignment(CrossAxisAlignment::Start)
             .with_child(render_header(usage.accounts, now, appearance));
         for (index, account) in usage.accounts.iter().enumerate() {
-            let is_own = Some(account.number) == usage.own_account;
-            let mut block = Container::new(render_account(account, is_own, now, appearance))
-                .with_padding_top(if index == 0 { 9. } else { 8. });
+            let mut block =
+                Container::new(self.render_account_row(usage, account, now, appearance))
+                    .with_padding_top(if index == 0 { 9. } else { 8. });
             if index + 1 < usage.accounts.len() {
                 block = block.with_padding_bottom(8.).with_border(
                     Border::bottom(1.).with_border_color(theme.outline().into_solid()),
@@ -272,6 +308,37 @@ impl AccountUsageButton {
         let popup = Hoverable::new(self.popup_mouse_state.clone(), |_| popup).finish();
         Dismiss::new(popup)
             .on_dismiss(|ctx, _| ctx.dispatch_typed_action(AccountUsageAction::ClickOutside))
+            .finish()
+    }
+
+    fn render_account_row(
+        &self,
+        usage: &SessionUsage,
+        account: &AccountUsage,
+        now: DateTime<Utc>,
+        appearance: &Appearance,
+    ) -> Box<dyn Element> {
+        let number = account.number;
+        let is_own = Some(number) == usage.own_account;
+        let answer = usage
+            .switch_answer
+            .filter(|answer| answer.account == number)
+            .map(|answer| answer.text.as_str());
+        let row = |choice| render_account(account, is_own, choice, answer, now, appearance);
+        let label = choice_label(usage, number);
+        let Some((label, mouse_state)) = label.zip(self.account_mouse_states.get(&number)) else {
+            return row(None);
+        };
+        let row = Hoverable::new(mouse_state.clone(), |state| {
+            row(Some((label, state.is_mouse_over_element())))
+        })
+        .with_cursor(Cursor::PointingHand)
+        .on_click(move |ctx, _, _| {
+            ctx.dispatch_typed_action(AccountUsageAction::UseAccount(number));
+        })
+        .finish();
+        SavePosition::new(row, &account_position_id(self.terminal_view_id, number))
+            .for_single_frame()
             .finish()
     }
 }
@@ -334,6 +401,12 @@ impl TypedActionView for AccountUsageButton {
             // A press on the button itself is the start of a click, which decides.
             AccountUsageAction::ClickOutside if is_pointer_over(&self.button_mouse_state) => {}
             AccountUsageAction::ClickOutside => self.close(ctx),
+            AccountUsageAction::UseAccount(account) => {
+                let terminal_view_id = self.terminal_view_id;
+                CLIAgentSessionsModel::handle(ctx).update(ctx, |sessions, ctx| {
+                    sessions.switch_session_account(terminal_view_id, *account, ctx);
+                });
+            }
         }
     }
 }
@@ -342,6 +415,23 @@ fn is_pointer_over(state: &MouseStateHandle) -> bool {
     state
         .lock()
         .is_ok_and(|state| state.is_mouse_over_element())
+}
+
+/// What a click on an account does, if anything.
+fn choice_label(usage: &SessionUsage, account: u8) -> Option<&'static str> {
+    if !usage.can_switch {
+        return None;
+    }
+    let pending = usage
+        .switch_answer
+        .filter(|answer: &&SwitchAnswer| answer.is_pending)
+        .map(|answer| answer.account);
+    if usage.own_account == Some(account) {
+        // Its own account is a choice only while the session is about to leave it.
+        pending.is_some().then_some("Stay here")
+    } else {
+        (pending != Some(account)).then_some("Use here")
+    }
 }
 
 fn level_color(percent: f32, plain: ColorU, used_up: ColorU) -> ColorU {
@@ -435,6 +525,9 @@ fn render_header(
 fn render_account(
     account: &AccountUsage,
     is_own: bool,
+    // What a click on it does, and whether the pointer is there.
+    choice: Option<(&str, bool)>,
+    answer: Option<&str>,
     now: DateTime<Utc>,
     appearance: &Appearance,
 ) -> Box<dyn Element> {
@@ -461,11 +554,22 @@ fn render_account(
             .finish(),
         );
     }
+    let mut first_line = Flex::row()
+        .with_main_axis_size(MainAxisSize::Max)
+        .with_main_axis_alignment(MainAxisAlignment::SpaceBetween)
+        .with_cross_axis_alignment(CrossAxisAlignment::Center)
+        .with_child(title.finish());
+    if let Some((label, is_lit)) = choice {
+        first_line.add_child(render_choice(label, is_lit, appearance));
+    }
     let mut column = Flex::column()
         .with_main_axis_size(MainAxisSize::Min)
         .with_cross_axis_alignment(CrossAxisAlignment::Start)
         .with_spacing(4.)
-        .with_child(title.finish());
+        .with_child(first_line.finish());
+    if let Some(answer) = answer {
+        column.add_child(text(answer.to_owned(), SMALL_TEXT, OWN_TAG_TEXT, appearance).finish());
+    }
     for limit in &account.limits {
         column.add_child(render_limit(&limit.name, limit.used_percent, appearance));
     }
@@ -473,6 +577,25 @@ fn render_account(
         column.add_child(small_text(note, appearance));
     }
     column.finish()
+}
+
+fn render_choice(label: &str, is_lit: bool, appearance: &Appearance) -> Box<dyn Element> {
+    let theme = appearance.theme();
+    let (text_color, border) = if is_lit {
+        (OWN_TAG_TEXT, OWN_TAG_TEXT)
+    } else {
+        (main_color(appearance), theme.outline().into_solid())
+    };
+    let mut button =
+        Container::new(text(label.to_owned(), SMALL_TEXT, text_color, appearance).finish())
+            .with_border(Border::all(1.).with_border_color(border))
+            .with_corner_radius(CornerRadius::with_all(Radius::Pixels(3.)))
+            .with_horizontal_padding(6.)
+            .with_vertical_padding(1.);
+    if is_lit {
+        button = button.with_background(Fill::Solid(OWN_TAG_BACKGROUND));
+    }
+    button.finish()
 }
 
 fn render_limit(name: &str, percent: f32, appearance: &Appearance) -> Box<dyn Element> {

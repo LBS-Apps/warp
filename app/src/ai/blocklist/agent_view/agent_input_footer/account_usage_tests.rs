@@ -145,3 +145,26 @@ fn the_ring_is_a_picture_at_every_percentage() {
     assert!(ring_svg(80).contains("#FBBF24"));
     assert!(ring_svg(100).contains("#F87171"));
 }
+
+#[test]
+fn accounts_are_choices_only_where_a_session_can_move() {
+    let answer = |is_pending| SwitchAnswer {
+        account: 2,
+        text: "…".to_owned(),
+        is_pending,
+    };
+    let labels = |can_switch, switch_answer: Option<&SwitchAnswer>| {
+        let usage = SessionUsage {
+            accounts: &[],
+            own_account: Some(1),
+            can_switch,
+            switch_answer,
+        };
+        [1, 2, 3].map(|account| choice_label(&usage, account))
+    };
+    let (here, stay) = (Some("Use here"), Some("Stay here"));
+    assert_eq!(labels(false, None), [None, None, None]);
+    assert_eq!(labels(true, None), [None, here, here]);
+    assert_eq!(labels(true, Some(&answer(true))), [stay, None, here]);
+    assert_eq!(labels(true, Some(&answer(false))), [None, here, here]);
+}
